@@ -1,0 +1,12 @@
+# Copy to local.properties (not committed) and fill in.
+sdk.dir=/path/to/Android/sdk
+
+# Microsoft Entra ID - app registration "GB Attivita Android" (public client)
+msal.clientId=00000000-0000-0000-0000-000000000000
+msal.tenantId=00000000-0000-0000-0000-000000000000
+# Base64 signature hash of the signing certificate (NOT url-encoded), see docs/SETUP.md
+msal.signatureHash=AbCdEfGhIjKlMnOpQrStUvWxYz0=
+
+# Backend
+api.baseUrl=https://attivita-api.example.com
+api.scope=api://00000000-0000-0000-0000-000000000000/access_as_user
