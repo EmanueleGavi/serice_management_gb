@@ -17,6 +17,6 @@ dist/
 data/
 
 .DS_Store
-dist-shots/
-screenshots/
+web/dist-shots/
+web/screenshots/
 *.tsbuildinfo
