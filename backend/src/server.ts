@@ -5,6 +5,7 @@ import { createDb, migrate } from "./db/connection.js";
 import { Repo } from "./db/repo.js";
 import { ConsoleMailer, GraphMailer } from "./mail.js";
 import { OllamaClient } from "./ollama.js";
+import { NoPush, WebPushSender } from "./push.js";
 import { startReminderScheduler } from "./reminders.js";
 
 const cfg = loadConfig();
@@ -16,6 +17,11 @@ const repo = new Repo(db);
 const mailer = mailEnabled(cfg)
   ? new GraphMailer(cfg.AZURE_TENANT_ID, cfg.GRAPH_CLIENT_ID, cfg.GRAPH_CLIENT_SECRET, cfg.MAIL_SENDER)
   : new ConsoleMailer();
+
+const push =
+  cfg.VAPID_PUBLIC_KEY && cfg.VAPID_PRIVATE_KEY
+    ? new WebPushSender(repo, cfg.VAPID_PUBLIC_KEY, cfg.VAPID_PRIVATE_KEY, cfg.VAPID_SUBJECT)
+    : new NoPush();
 
 const llm = cfg.OLLAMA_BASE_URL ? new OllamaClient(cfg.OLLAMA_BASE_URL, cfg.OLLAMA_MODEL, cfg.OLLAMA_TIMEOUT_MS) : null;
 
@@ -32,9 +38,17 @@ createApp({
   llm,
   autoProvisionUsers: cfg.AUTO_PROVISION_USERS,
   defaultTimeZone: cfg.DEFAULT_TIME_ZONE,
+  push,
+  web: {
+    clientId: cfg.WEB_CLIENT_ID,
+    tenantId: cfg.AZURE_TENANT_ID,
+    apiScope: `api://${cfg.AZURE_API_CLIENT_ID}/access_as_user`,
+    distDir: cfg.WEB_DIST_DIR || undefined,
+    corsOrigins: cfg.CORS_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean),
+  },
 }).listen(cfg.PORT, () => {
   console.info(
-    `GB Attività API on :${cfg.PORT} · db=${cfg.DB_CLIENT} · ollama=${llm ? cfg.OLLAMA_MODEL : "off"} · email=${mailEnabled(cfg) ? "on" : "off"}`,
+    `GB Attività API on :${cfg.PORT} · db=${cfg.DB_CLIENT} · ollama=${llm ? cfg.OLLAMA_MODEL : "off"} · email=${mailEnabled(cfg) ? "on" : "off"} · push=${push.publicKey ? "on" : "off"} · web=${cfg.WEB_DIST_DIR || "off"}`,
   );
 });
-startReminderScheduler(repo, mailer);
+startReminderScheduler(repo, mailer, push);

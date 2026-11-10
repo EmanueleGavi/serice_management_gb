@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { Knex } from "knex";
 import { createApp } from "../src/app.js";
@@ -12,6 +15,11 @@ let baseUrl: string;
 let server: ReturnType<ReturnType<typeof createApp>["listen"]>;
 let token: Awaited<ReturnType<typeof tokenFactory>>["token"];
 const mails: { to: string; subject: string }[] = [];
+const pushes: { userId: number; title: string; url: string }[] = [];
+const push = {
+  publicKey: "BPublicVapidKey",
+  sendToUser: async (userId: number, p: { title: string; url: string }) => (pushes.push({ userId, ...p }), 1),
+};
 let llmAnswer: unknown = {};
 const llm: LlmClient = { chatJson: async () => llmAnswer };
 
@@ -33,6 +41,10 @@ before(async () => {
   const f = await tokenFactory();
   token = f.token;
   const mailer = { send: async (to: string, subject: string) => void mails.push({ to, subject }) };
+  const dist = await mkdtemp(path.join(tmpdir(), "gb-web-"));
+  await mkdir(path.join(dist, "assets"));
+  await writeFile(path.join(dist, "index.html"), "<!doctype html><title>GB</title>");
+  await writeFile(path.join(dist, "assets", "app-123.js"), "console.log(1)");
   server = createApp({
     auth: f.auth,
     repo: new Repo(db),
@@ -40,6 +52,8 @@ before(async () => {
     llm,
     autoProvisionUsers: true,
     defaultTimeZone: "Europe/Rome",
+    push,
+    web: { clientId: "web-client", tenantId: "tenant-1", apiScope: "api://api-client-1/access_as_user", distDir: dist },
   }).listen(0);
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   // Everybody logs in once (users are created on first Microsoft login)
@@ -143,6 +157,10 @@ describe("trips confirmed by colleagues", () => {
       mails.filter((m) => m.subject.startsWith("Conferma trasferta")).map((m) => m.to).sort(),
       ["anna.bianchi@gb.it", "luigi.verdi@gb.it"],
     );
+    assert.deepEqual(
+      pushes.filter((p) => p.title === "Conferma trasferta").map((p) => p.userId).sort(),
+      [ids.luigi, ids.anna].sort(),
+    );
     const trip = await call("GET", `/api/trips/${tripId}`, await mario());
     assert.equal(trip.body.status, "pending");
     assert.equal(trip.body.participants.length, 3); // organizer (self is not duplicated) + 2
@@ -235,5 +253,47 @@ describe("Ollama draft", () => {
     assert.equal(res.body.billable, false);
     assert.equal(res.body.isTrip, true);
     assert.deepEqual(res.body.participants.map((p: any) => p.name), ["Luigi Verdi"]);
+  });
+});
+
+describe("web app and PWA", () => {
+  test("public config for MSAL and web push", async () => {
+    const res = await call("GET", "/config.json");
+    assert.deepEqual(res.body, {
+      msalClientId: "web-client",
+      tenantId: "tenant-1",
+      apiScope: "api://api-client-1/access_as_user",
+      aiEnabled: true,
+      pushPublicKey: "BPublicVapidKey",
+    });
+  });
+
+  test("push subscriptions are saved per user and removed", async () => {
+    const sub = { endpoint: "https://push.example.com/abc", keys: { p256dh: "p", auth: "a" } };
+    assert.equal((await call("POST", "/api/push/subscriptions", await mario(), sub)).status, 201);
+    // Same browser, another user after logout: the subscription moves to the new user.
+    assert.equal((await call("POST", "/api/push/subscriptions", await luigi(), sub)).status, 201);
+    const rows = await db("push_subscriptions").select("user_id");
+    assert.equal(rows.length, 1);
+    assert.equal((await call("POST", "/api/push/subscriptions", await mario(), { endpoint: "nope" })).status, 400);
+    assert.equal((await call("DELETE", "/api/push/subscriptions", await luigi(), { endpoint: sub.endpoint })).status, 200);
+    assert.equal((await db("push_subscriptions")).length, 0);
+  });
+
+  test("preferences: pushReminders kept when the Android app omits it", async () => {
+    const t = await mario();
+    const base = { reminderTimes: ["12:30"], weekdaysOnly: true, emailReminders: true, emailConfirmations: true, timeZone: "Europe/Rome" };
+    assert.equal((await call("PUT", "/api/me/preferences", t, { ...base, pushReminders: false })).body.pushReminders, false);
+    assert.equal((await call("PUT", "/api/me/preferences", t, base)).body.pushReminders, false);
+  });
+
+  test("serves the SPA with client-side routing fallback; unknown API paths stay JSON 404", async () => {
+    const page = await fetch(`${baseUrl}/trasferte`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<title>GB<\/title>/);
+    const asset = await fetch(`${baseUrl}/assets/app-123.js`);
+    assert.match(asset.headers.get("cache-control") ?? "", /immutable/);
+    const api = await call("GET", "/api/nope", await mario());
+    assert.equal(api.status, 404);
   });
 });

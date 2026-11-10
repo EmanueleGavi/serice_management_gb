@@ -19,21 +19,33 @@ test("dueReminderKeys honours times, grace window, weekends and opt-out", () => 
   const saturday = new Date("2026-10-31T11:31:00Z");
   assert.deepEqual(dueReminderKeys(user, saturday), []);
   assert.equal(dueReminderKeys({ preferences: { ...user.preferences, weekdaysOnly: false } }, saturday).length, 1);
-  assert.deepEqual(dueReminderKeys({ preferences: { ...user.preferences, emailReminders: false } }, friday), []);
+  assert.equal(dueReminderKeys({ preferences: { ...user.preferences, emailReminders: false } }, friday).length, 1);
+  assert.deepEqual(
+    dueReminderKeys({ preferences: { ...user.preferences, emailReminders: false, pushReminders: false } }, friday),
+    [],
+  );
 });
 
-test("runReminderTick emails only users without activities that day, once", async () => {
+test("runReminderTick reminds (email + web push) only users without activities that day, once", async () => {
   const db = await testDb();
-  const repo = new Repo(db);
-  const empty = (await repo.ensureUser({ email: "empty@gb.it" }, true, "Europe/Rome"))!;
-  const busy = (await repo.ensureUser({ email: "busy@gb.it" }, true, "Europe/Rome"))!;
-  await repo.createActivity(busy.id, { workDate: "2026-10-30", minutes: 480, description: "x", billable: true, source: "manual" });
-  const sent: string[] = [];
-  const mailer = { send: async (to: string) => void sent.push(to) };
+  try {
+    const repo = new Repo(db);
+    const empty = (await repo.ensureUser({ email: "empty@gb.it" }, true, "Europe/Rome"))!;
+    const busy = (await repo.ensureUser({ email: "busy@gb.it" }, true, "Europe/Rome"))!;
+    const noPush = (await repo.ensureUser({ email: "nopush@gb.it" }, true, "Europe/Rome"))!;
+    await repo.savePreferences(noPush.id, { ...noPush.preferences, pushReminders: false, emailReminders: false });
+    await repo.createActivity(busy.id, { workDate: "2026-10-30", minutes: 480, description: "x", billable: true, source: "manual" });
+    const sent: string[] = [];
+    const pushed: number[] = [];
+    const mailer = { send: async (to: string) => void sent.push(to) };
+    const push = { publicKey: "k", sendToUser: async (id: number) => (pushed.push(id), 1) };
 
-  await runReminderTick(repo, mailer, friday);
-  await runReminderTick(repo, mailer, new Date("2026-10-30T11:33:00Z"));
-  assert.deepEqual(sent, [empty.email]);
-  assert.equal(await repo.reminderAlreadySent(busy.id, "2026-10-30 12:30"), true);
-  await db.destroy();
+    await runReminderTick(repo, mailer, push, friday);
+    await runReminderTick(repo, mailer, push, new Date("2026-10-30T11:33:00Z"));
+    assert.deepEqual(sent, [empty.email]);
+    assert.deepEqual(pushed, [empty.id]);
+    assert.equal(await repo.reminderAlreadySent(busy.id, "2026-10-30 12:30"), true);
+  } finally {
+    await db.destroy();
+  }
 });

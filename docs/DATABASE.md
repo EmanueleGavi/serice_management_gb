@@ -21,7 +21,7 @@ customers ─< projects
 | Tabella | Contenuto |
 |---|---|
 | `users` | Dipendenti. `email` è l'email Microsoft (UPN) in minuscolo. `is_active = 0` blocca l'accesso. |
-| `user_preferences` | Orari dei promemoria (`"12:30,17:30"`), solo feriali, email di promemoria e di conferma sì/no, fuso orario. |
+| `user_preferences` | Orari dei promemoria (`"12:30,17:30"`), solo feriali, email di promemoria e di conferma sì/no, promemoria push sì/no, fuso orario. |
 | `customers` | Clienti (`name`, `code`, `is_active`). |
 | `projects` | Commesse, eventualmente collegate a un cliente. |
 | `activity_types` | Tipi di attività (Intervento tecnico, Manutenzione, …). Alcuni sono già inseriti dalla prima migrazione. |
@@ -29,7 +29,8 @@ customers ─< projects
 | `trips` | Trasferte: organizzatore, data, destinazione, cliente/commessa, `status` (`pending`, `confirmed`, `partially_confirmed` o `cancelled`). |
 | `trip_participants` | Una riga per persona, organizzatore compreso: `role` (`organizer` o `participant`), `status` (`pending`, `confirmed` o `rejected`), `responded_at`, `note`, `activity_id` (rapportino creato alla conferma). |
 | `leave_requests` | Ferie e permessi: tipo, date, ore o giorni, `status` (`pending`, `approved` o `rejected`), motivo. |
-| `reminder_log` | Promemoria email già inviati, per non mandarli due volte. |
+| `reminder_log` | Promemoria (email e push) già inviati, per non mandarli due volte. |
+| `push_subscriptions` | Iscrizioni Web Push della PWA e dei browser: endpoint, chiavi, utente. Vengono eliminate quando il browser le revoca. |
 | `schema_migrations` | Gestita dal backend: versioni dello schema applicate. |
 
 ## Flusso di conferma della trasferta

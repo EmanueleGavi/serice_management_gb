@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Knex } from "knex";
 import {
   defaultPreferences,
@@ -94,6 +95,7 @@ export class Repo {
               weekdaysOnly: bool(r.weekdays_only),
               emailReminders: bool(r.email_reminders),
               emailConfirmations: bool(r.email_confirmations),
+              pushReminders: r.push_reminders === undefined || r.push_reminders === null ? true : bool(r.push_reminders),
               timeZone: r.time_zone ?? defaults.timeZone,
             },
     };
@@ -110,6 +112,7 @@ export class Repo {
         "p.weekdays_only",
         "p.email_reminders",
         "p.email_confirmations",
+        "p.push_reminders",
         "p.time_zone",
       )
       .where("u.is_active", true);
@@ -167,6 +170,7 @@ export class Repo {
       weekdays_only: p.weekdaysOnly,
       email_reminders: p.emailReminders,
       email_confirmations: p.emailConfirmations,
+      push_reminders: p.pushReminders,
       time_zone: p.timeZone,
     };
   }
@@ -480,6 +484,38 @@ export class Repo {
       reason: r.reason ?? null,
       createdAt: isoTimestamp(r.created_at),
     }));
+  }
+
+  // ------------------------------------------------------------------ web push
+
+  async savePushSubscription(
+    userId: number,
+    sub: { endpoint: string; keys: { p256dh: string; auth: string } },
+    userAgent?: string,
+  ): Promise<void> {
+    const endpoint_hash = createHash("sha256").update(sub.endpoint).digest("hex");
+    const row = {
+      user_id: userId,
+      endpoint: sub.endpoint,
+      endpoint_hash,
+      p256dh: sub.keys.p256dh,
+      auth: sub.keys.auth,
+      user_agent: userAgent?.slice(0, 300) ?? null,
+    };
+    // The same browser may be re-subscribed by another user after a logout: the endpoint is the key.
+    const updated = await this.db("push_subscriptions").where({ endpoint_hash }).update(row);
+    if (!updated) await this.db("push_subscriptions").insert(row);
+  }
+
+  async deletePushSubscription(endpoint: string, userId?: number): Promise<void> {
+    const q = this.db("push_subscriptions").where({ endpoint_hash: createHash("sha256").update(endpoint).digest("hex") });
+    if (userId !== undefined) q.andWhere({ user_id: userId });
+    await q.delete();
+  }
+
+  async pushSubscriptions(userId: number): Promise<{ endpoint: string; keys: { p256dh: string; auth: string } }[]> {
+    const rows: Row[] = await this.db("push_subscriptions").where({ user_id: userId });
+    return rows.map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }));
   }
 
   // ------------------------------------------------------------------ reminders

@@ -1,9 +1,12 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { Knex } from "knex";
 import { z } from "zod";
 import type { Repo } from "./db/repo.js";
 import { confirmationEmail, tripInvitationEmail, tripResponseEmail, type Mailer } from "./mail.js";
 import { draftReport, OllamaError, type LlmClient } from "./ollama.js";
+import type { PushSender } from "./push.js";
 import { localTime } from "./reminders.js";
 import type { UserRow } from "./types.js";
 
@@ -24,6 +27,16 @@ export interface AppDeps {
   llm: LlmClient | null;
   autoProvisionUsers: boolean;
   defaultTimeZone: string;
+  push?: PushSender;
+  /** Public settings the web app/PWA reads at startup (GET /config.json). */
+  web?: {
+    clientId: string;
+    tenantId: string;
+    apiScope: string;
+    /** Built web app to serve on the same origin (SPA fallback to index.html). */
+    distDir?: string;
+    corsOrigins?: string[];
+  };
 }
 
 class HttpError extends Error {
@@ -85,6 +98,8 @@ const preferencesSchema = z.object({
   weekdaysOnly: z.boolean(),
   emailReminders: z.boolean(),
   emailConfirmations: z.boolean(),
+  /** Optional: the Android app does not send it (it uses local notifications). */
+  pushReminders: z.boolean().optional(),
   timeZone: z.string().refine((tz) => {
     try {
       new Intl.DateTimeFormat("en-US", { timeZone: tz });
@@ -115,11 +130,44 @@ const respondSchema = z.object({
   createActivity: z.boolean().default(true),
 });
 
+const pushSubscriptionSchema = z.object({
+  endpoint: z.string().url().max(2000),
+  keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+});
+
 export function createApp(deps: AppDeps) {
   const { auth, repo, mailer, llm } = deps;
+  const push = deps.push;
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "64kb" }));
+
+  // CORS only for explicitly configured origins (the web app is normally served on the same origin).
+  const corsOrigins = new Set(deps.web?.corsOrigins ?? []);
+  if (corsOrigins.size) {
+    app.use((req, res, next) => {
+      const origin = req.header("origin");
+      if (origin && corsOrigins.has(origin)) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+        if (req.method === "OPTIONS") return res.sendStatus(204);
+      }
+      next();
+    });
+  }
+
+  app.get("/config.json", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.json({
+      msalClientId: deps.web?.clientId ?? "",
+      tenantId: deps.web?.tenantId ?? "",
+      apiScope: deps.web?.apiScope ?? "",
+      aiEnabled: Boolean(llm),
+      pushPublicKey: push?.publicKey ?? null,
+    });
+  });
 
   app.get("/health", async (_req, res) => {
     await repo.db.raw("select 1 as ok");
@@ -161,11 +209,37 @@ export function createApp(deps: AppDeps) {
     const prefs = preferencesSchema.parse(req.body);
     const normalized = {
       ...prefs,
+      pushReminders: prefs.pushReminders ?? me(req).preferences.pushReminders,
       reminderTimes: [...new Set(prefs.reminderTimes.map((t) => t.padStart(5, "0")))].sort(),
     };
     await repo.savePreferences(me(req).id, normalized);
     res.json(normalized);
   });
+
+  // ---------------------------------------------------------------- web push (PWA)
+
+  app.post("/api/push/subscriptions", async (req, res) => {
+    if (!push?.publicKey) throw new HttpError(503, "Notifiche push non configurate sul server");
+    const sub = pushSubscriptionSchema.parse(req.body);
+    await repo.savePushSubscription(me(req).id, sub, req.header("user-agent"));
+    res.status(201).json({ ok: true });
+  });
+
+  app.delete("/api/push/subscriptions", async (req, res) => {
+    const { endpoint } = z.object({ endpoint: z.string().url() }).parse(req.body);
+    await repo.deletePushSubscription(endpoint, me(req).id);
+    res.json({ ok: true });
+  });
+
+  /** Best-effort push: failures are logged, never block the request. */
+  const sendPush = async (userId: number, payload: Parameters<PushSender["sendToUser"]>[1]) => {
+    if (!push) return;
+    try {
+      await push.sendToUser(userId, payload);
+    } catch (e) {
+      console.error(`Push to user ${userId} failed:`, (e as Error).message);
+    }
+  };
 
   // ---------------------------------------------------------------- catalog
 
@@ -250,7 +324,15 @@ export function createApp(deps: AppDeps) {
       await Promise.all(
         trip.participants
           .filter((p) => p.role === "participant")
-          .map((p) => sendMail(p.email, tripInvitationEmail(p.name, trip))),
+          .flatMap((p) => [
+            sendMail(p.email, tripInvitationEmail(p.name, trip)),
+            sendPush(p.userId, {
+              title: "Conferma trasferta",
+              body: `${trip.organizer.name}: ${trip.destination} (${trip.tripDate}). Hai partecipato?`,
+              url: "/trasferte",
+              tag: `trip-${trip.id}`,
+            }),
+          ]),
       );
     }
     res.status(201).json({ activity, emailSent, tripId });
@@ -318,10 +400,15 @@ export function createApp(deps: AppDeps) {
     });
 
     const updated = (await repo.getTrip(tripId, user.id))!;
-    await sendMail(
-      trip.organizer.email,
-      tripResponseEmail(updated, user.displayName ?? user.email, confirmed, body.note),
-    );
+    await Promise.all([
+      sendMail(trip.organizer.email, tripResponseEmail(updated, user.displayName ?? user.email, confirmed, body.note)),
+      sendPush(trip.organizer.id, {
+        title: confirmed ? "Trasferta confermata" : "Trasferta rifiutata",
+        body: `${user.displayName ?? user.email} ${confirmed ? "ha confermato" : "ha rifiutato"}: ${trip.destination} (${trip.tripDate})`,
+        url: "/trasferte",
+        tag: `trip-${trip.id}-${user.id}`,
+      }),
+    ]);
     res.json(updated);
   });
 
@@ -336,6 +423,31 @@ export function createApp(deps: AppDeps) {
     const l = leaveSchema.parse(req.body);
     const id = await repo.createLeave(me(req).id, l);
     res.status(201).json({ id });
+  });
+
+  // ---------------------------------------------------------------- web app (PWA)
+
+  const dist = deps.web?.distDir;
+  if (dist && existsSync(path.join(dist, "index.html"))) {
+    app.use(
+      express.static(dist, {
+        index: false,
+        setHeaders: (res, file) => {
+          // Hashed assets are immutable; the service worker and the HTML must always be revalidated.
+          if (file.includes(`${path.sep}assets${path.sep}`)) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          else res.setHeader("Cache-Control", "no-cache");
+        },
+      }),
+    );
+    // SPA fallback: every non-API GET returns index.html (client-side routing).
+    app.get(/^\/(?!api\/|health$).*/, (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(path.resolve(dist, "index.html"));
+    });
+  }
+
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Endpoint non trovato" });
   });
 
   // ---------------------------------------------------------------- errors

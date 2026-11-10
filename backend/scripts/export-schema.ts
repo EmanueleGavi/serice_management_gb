@@ -27,6 +27,10 @@ const fake = Object.assign(
         out.push(real.schema.createTable(name, cb).toString());
         return done;
       },
+      alterTable: (name: string, cb: (t: Knex.AlterTableBuilder) => void) => {
+        out.push(real.schema.alterTable(name, cb).toString());
+        return done;
+      },
     },
   },
 ) as unknown as Knex;

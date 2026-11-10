@@ -31,4 +31,10 @@ create table `reminder_log` (`id` int unsigned not null auto_increment primary k
 alter table `reminder_log` add constraint `reminder_log_user_id_foreign` foreign key (`user_id`) references `users` (`id`);
 alter table `reminder_log` add unique `ux_reminder_log`(`user_id`, `reminder_key`);
 insert into `activity_types` (`name`, `sort_order`) values ('Intervento tecnico', 0), ('Installazione', 1), ('Manutenzione', 2), ('Assistenza remota', 3), ('Collaudo', 4), ('Formazione', 5), ('Riunione', 6), ('Attività interna', 7);
+-- migration 002_web_push;
+create table `push_subscriptions` (`id` int unsigned not null auto_increment primary key, `user_id` int unsigned not null, `endpoint` text not null, `endpoint_hash` varchar(64) not null, `p256dh` varchar(200) not null, `auth` varchar(100) not null, `user_agent` varchar(300), `created_at` datetime not null default CURRENT_TIMESTAMP);
+alter table `push_subscriptions` add constraint `push_subscriptions_user_id_foreign` foreign key (`user_id`) references `users` (`id`);
+alter table `push_subscriptions` add unique `push_subscriptions_endpoint_hash_unique`(`endpoint_hash`);
+alter table `push_subscriptions` add index `ix_push_subscriptions_user`(`user_id`);
+alter table `user_preferences` add `push_reminders` boolean not null default '1';
 

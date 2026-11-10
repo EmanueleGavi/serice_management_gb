@@ -95,6 +95,8 @@ export interface Preferences {
   weekdaysOnly: boolean;
   emailReminders: boolean;
   emailConfirmations: boolean;
+  /** Web Push reminders (PWA / browser). The Android app uses local notifications instead. */
+  pushReminders: boolean;
   timeZone: string;
 }
 
@@ -110,6 +112,7 @@ export const defaultPreferences = (timeZone: string): Preferences => ({
   weekdaysOnly: true,
   emailReminders: true,
   emailConfirmations: true,
+  pushReminders: true,
   timeZone,
 });
 

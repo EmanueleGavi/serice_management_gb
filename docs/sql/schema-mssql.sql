@@ -29,4 +29,12 @@ CREATE UNIQUE INDEX [ux_reminder_log] ON [reminder_log] ([user_id], [reminder_ke
 GO
 insert into [activity_types] ([name], [sort_order]) values ('Intervento tecnico', 0), ('Installazione', 1), ('Manutenzione', 2), ('Assistenza remota', 3), ('Collaudo', 4), ('Formazione', 5), ('Riunione', 6), ('Attività interna', 7)
 GO
+-- migration 002_web_push
+GO
+CREATE TABLE [push_subscriptions] ([id] int identity(1,1) not null primary key, [user_id] int not null, [endpoint] nvarchar(max) not null, [endpoint_hash] nvarchar(64) not null, [p256dh] nvarchar(200) not null, [auth] nvarchar(100) not null, [user_agent] nvarchar(300), [created_at] datetime2 not null CONSTRAINT [push_subscriptions_created_at_default] DEFAULT CURRENT_TIMESTAMP, CONSTRAINT [push_subscriptions_user_id_foreign] FOREIGN KEY ([user_id]) REFERENCES [users] ([id]));
+CREATE UNIQUE INDEX [push_subscriptions_endpoint_hash_unique] ON [push_subscriptions] ([endpoint_hash]) WHERE [endpoint_hash] IS NOT NULL;
+CREATE INDEX [ix_push_subscriptions_user] ON [push_subscriptions] ([user_id])
+GO
+ALTER TABLE [user_preferences] ADD [push_reminders] bit not null CONSTRAINT [user_preferences_push_reminders_default] DEFAULT '1'
+GO
 

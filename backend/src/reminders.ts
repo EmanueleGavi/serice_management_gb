@@ -1,5 +1,6 @@
 import type { Repo } from "./db/repo.js";
 import { reminderEmail, type Mailer } from "./mail.js";
+import type { PushSender } from "./push.js";
 import type { UserRow } from "./types.js";
 
 export interface LocalTime {
@@ -46,7 +47,7 @@ const GRACE_MINUTES = 10;
 /** Reminder keys ("yyyy-MM-dd HH:mm") that are due now for this user. */
 export function dueReminderKeys(user: Pick<UserRow, "preferences">, now: Date): { key: string; date: string }[] {
   const p = user.preferences;
-  if (!p.emailReminders) return [];
+  if (!p.emailReminders && !p.pushReminders) return [];
   let local: LocalTime;
   try {
     local = localTime(now, p.timeZone);
@@ -63,15 +64,30 @@ export function dueReminderKeys(user: Pick<UserRow, "preferences">, now: Date): 
   return due;
 }
 
-/** One scheduler tick: emails the employees who have not logged any activity today. */
-export async function runReminderTick(repo: Repo, mailer: Mailer, now = new Date()) {
+/**
+ * One scheduler tick: reminds (email and/or Web Push) the employees who have not logged
+ * any activity today. The Android app has its own local notifications.
+ */
+export async function runReminderTick(repo: Repo, mailer: Mailer, push?: PushSender, now = new Date()) {
   for (const user of await repo.allUsers()) {
     for (const { key, date } of dueReminderKeys(user, now)) {
       try {
         if (await repo.reminderAlreadySent(user.id, key)) continue;
         if ((await repo.countActivities(user.id, date)) === 0) {
-          const mail = reminderEmail(user.displayName, date);
-          await mailer.send(user.email, mail.subject, mail.html);
+          if (user.preferences.emailReminders) {
+            const mail = reminderEmail(user.displayName, date);
+            await mailer.send(user.email, mail.subject, mail.html).catch((e: Error) =>
+              console.error(`Reminder email to ${user.email} failed:`, e.message),
+            );
+          }
+          if (user.preferences.pushReminders && push) {
+            await push.sendToUser(user.id, {
+              title: "Hai compilato i rapportini di oggi?",
+              body: "Tocca per inserirli, anche a voce.",
+              url: "/",
+              tag: "daily-reminder",
+            });
+          }
         }
         await repo.markReminderSent(user.id, key);
       } catch (e) {
@@ -81,13 +97,13 @@ export async function runReminderTick(repo: Repo, mailer: Mailer, now = new Date
   }
 }
 
-export function startReminderScheduler(repo: Repo, mailer: Mailer): () => void {
+export function startReminderScheduler(repo: Repo, mailer: Mailer, push?: PushSender): () => void {
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
     running = true;
     try {
-      await runReminderTick(repo, mailer);
+      await runReminderTick(repo, mailer, push);
     } catch (e) {
       console.error("Reminder tick failed:", (e as Error).message);
     } finally {

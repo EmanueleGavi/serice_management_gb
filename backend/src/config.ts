@@ -39,6 +39,18 @@ const schema = z.object({
   OLLAMA_MODEL: z.string().default("llama3.1:8b"),
   OLLAMA_TIMEOUT_MS: z.coerce.number().default(60_000),
 
+  // Web app / PWA ---------------------------------------------------------------
+  /** Client id of the "GB Attività Web" app registration (SPA platform). */
+  WEB_CLIENT_ID: z.string().default(""),
+  /** Folder with the built web app (web/dist); served by the API on the same origin. */
+  WEB_DIST_DIR: z.string().default(""),
+  /** Extra origins allowed to call the API (only when the web app is hosted elsewhere). */
+  CORS_ORIGINS: z.string().default(""),
+  /** Web Push keys (npm run vapid-keys). Without them the PWA receives no push notifications. */
+  VAPID_PUBLIC_KEY: z.string().default(""),
+  VAPID_PRIVATE_KEY: z.string().default(""),
+  VAPID_SUBJECT: z.string().default("mailto:it@example.com"),
+
   DEFAULT_TIME_ZONE: z.string().default("Europe/Rome"),
 });
 

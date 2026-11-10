@@ -160,6 +160,31 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    name: "002_web_push",
+    async up(knex) {
+      // Web Push subscriptions of the PWA (iOS 16.4+, desktop browsers).
+      await knex.schema.createTable("push_subscriptions", (t) => {
+        t.increments("id").primary();
+        t.integer("user_id").unsigned().notNullable().references("id").inTable("users");
+        t.text("endpoint").notNullable();
+        /** sha256 of the endpoint: endpoints are long URLs, too long for a unique index on SQL Server. */
+        t.string("endpoint_hash", 64).notNullable().unique();
+        t.string("p256dh", 200).notNullable();
+        t.string("auth", 100).notNullable();
+        t.string("user_agent", 300);
+        t.datetime("created_at").notNullable().defaultTo(knex.fn.now());
+        t.index(["user_id"], "ix_push_subscriptions_user");
+      });
+      await knex.schema.alterTable("user_preferences", (t) => {
+        t.boolean("push_reminders").notNullable().defaultTo(true);
+      });
+    },
+    async down(knex) {
+      await knex.schema.alterTable("user_preferences", (t) => t.dropColumn("push_reminders"));
+      await knex.schema.dropTableIfExists("push_subscriptions");
+    },
+  },
 ];
 
 export const migrationSource: Knex.MigrationSource<Migration> = {

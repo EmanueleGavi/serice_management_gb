@@ -1,4 +1,4 @@
-# Local development stack: MySQL + Ollama + API.
+# Local development stack: MySQL + Ollama + API with the web app/PWA (http://localhost:8080).
 # Usage:  cp backend/.env.example backend/.env  (fill the Microsoft values)  &&  docker compose up -d
 #         docker compose exec ollama ollama pull llama3.1:8b
 services:
@@ -22,7 +22,7 @@ services:
     volumes: [ollama-data:/root/.ollama]
 
   api:
-    build: ./backend
+    build: .
     env_file: ./backend/.env
     environment:
       DB_CLIENT: mysql

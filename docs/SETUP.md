@@ -1,6 +1,6 @@
 # Configurazione
 
-Servono quattro configurazioni: **Microsoft Entra ID** (login ed email), **database**, **Ollama** e **build Android**.
+Servono cinque configurazioni: **Microsoft Entra ID** (login ed email), **database**, **Ollama**, **web app / PWA** e **build Android**.
 
 ---
 
@@ -44,6 +44,15 @@ Portale: <https://entra.microsoft.com>, poi *Applicazioni → Registrazioni app*
      ```
      Per la release usa il keystore di produzione o il certificato di *Play App Signing*.
 3. *Autorizzazioni API → Le mie API → GB Attività API →* `access_as_user`, poi *Concedi consenso amministratore*.
+
+### 1.3 App "GB Attività Web" (web app e PWA iOS)
+
+1. *Nuova registrazione*, nome `GB Attività Web`, stesso tenant.
+2. *Autenticazione → Aggiungi piattaforma → **Applicazione a pagina singola (SPA)***, URI di reindirizzamento:
+   - `https://attivita.azienda.it/` (indirizzo pubblico, con la `/` finale)
+   - `http://localhost:5173/` e `http://localhost:8080/` per lo sviluppo
+3. *Autorizzazioni API → Le mie API → GB Attività API →* `access_as_user`, poi *Concedi consenso amministratore*.
+4. Copia l'ID applicazione in `WEB_CLIENT_ID` nel `.env` del backend. La web app legge client id, tenant e scope da `GET /config.json`: la stessa build vale per tutti gli ambienti.
 
 ---
 
@@ -92,7 +101,40 @@ Come funziona:
 
 ---
 
-## 4. Build Android
+## 4. Web app e PWA (iPhone, iPad, PC)
+
+La web app (`web/`) è servita dal backend sullo stesso dominio delle API: l'immagine Docker alla radice del progetto la include già (`WEB_DIST_DIR=/app/web`).
+
+**Requisiti**
+- **HTTPS obbligatorio**, con un certificato valido: service worker, login Microsoft, microfono e notifiche push non funzionano su HTTP. Unica eccezione è `localhost` in sviluppo.
+- Notifiche push: genera le chiavi VAPID una sola volta e mettile nel `.env`. Senza chiavi la PWA funziona lo stesso, ma senza notifiche push.
+  ```bash
+  cd backend && npm run vapid-keys      # -> VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY
+  VAPID_SUBJECT=mailto:it@azienda.it
+  ```
+
+**Installazione su iPhone / iPad** (da comunicare agli utenti)
+1. Apri `https://attivita.azienda.it` con **Safari**.
+2. Tocca **Condividi** ⬆️ e poi **Aggiungi alla schermata Home**.
+3. Apri l'app dall'icona, accedi con l'account Microsoft e poi vai su *Impostazioni → Attiva notifiche*.
+
+Le notifiche push su iOS richiedono **iOS 16.4 o successivo** e funzionano **solo dall'app installata** sulla schermata Home, non da una scheda di Safari. L'app mostra un avviso agli utenti iPhone che la usano ancora da Safari.
+
+**Notifiche push web**, inviate dal server:
+- promemoria agli orari impostati, solo se quel giorno non ci sono rapportini;
+- richiesta di conferma trasferta al collega;
+- risposta del collega all'organizzatore.
+
+**Dettatura**
+- Chrome ed Edge su desktop e Android, e Safari: pulsante 🎤 (Web Speech API).
+- Se il pulsante non c'è, come succede in alcune versioni della PWA installata su iOS: usare il tasto 🎤 della tastiera per dettare nel riquadro di testo.
+- Il testo viene poi inviato a Ollama con **Compila il rapportino**. Su PC si può anche scrivere direttamente.
+
+**Distribuzione su altro dominio** (sconsigliata): pubblica `web/dist` su un hosting statico che rimandi tutte le rotte a `index.html`, e imposta `CORS_ORIGINS` nel backend. Il file `/config.json` va servito dal backend, quindi va inoltrato tramite un reverse proxy.
+
+---
+
+## 5. Build Android
 
 `android/local.properties` (non versionato):
 
@@ -113,12 +155,12 @@ Distribuzione consigliata: **Intune / Managed Google Play**. Con Company Portal 
 
 ## Note di funzionamento
 
-- **Notifiche push**: sono notifiche locali programmate con `AlarmManager`, con una finestra di 10 minuti. Funzionano offline e vengono riprogrammate dopo il riavvio del telefono. Le richieste di conferma trasferta arrivano via email e come badge nella sezione Trasferte, aggiornato a ogni apertura dell'app. Per ricevere anche una notifica push immediata serve Firebase Cloud Messaging (vedi "Sviluppi previsti").
+- **Notifiche push (Android)**: sono notifiche locali programmate con `AlarmManager`, con una finestra di 10 minuti. Funzionano offline e vengono riprogrammate dopo il riavvio del telefono. Le richieste di conferma trasferta arrivano via email e come badge nella sezione Trasferte, aggiornato a ogni apertura dell'app. Per ricevere anche una notifica push immediata serve Firebase Cloud Messaging (vedi "Sviluppi previsti").
 - **Email promemoria**: il backend controlla ogni minuto gli orari impostati dagli utenti. Se in quel giorno non ci sono rapportini, invia l'email una sola volta per orario, tracciata nella tabella `reminder_log`.
 
 ## Sviluppi previsti (la base è già pronta)
 
-- Notifica push immediata delle richieste di conferma trasferta tramite FCM: salvare il token del dispositivo nella tabella `users` e inviare la notifica dove oggi parte l'email di invito (`POST /api/activities`).
+- Notifica push immediata delle richieste di trasferta anche su **Android**, tramite FCM. Per web e iOS esiste già con Web Push: aggiungere i token FCM accanto a `push_subscriptions` e inviarli in `PushSender`.
 - Annullamento della trasferta da parte dell'organizzatore: lo stato `cancelled` è già previsto.
 - Approvazione di ferie e permessi dall'app per i responsabili: oggi lo stato si modifica nel database (`leave_requests.status`).
 - Modifica ed eliminazione dei rapportini.
