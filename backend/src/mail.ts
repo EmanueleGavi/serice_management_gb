@@ -1,4 +1,4 @@
-import type { TimeLogRequest } from "./types.js";
+import type { Activity, Trip } from "./types.js";
 
 export interface Mailer {
   send(to: string, subject: string, html: string): Promise<void>;
@@ -70,38 +70,90 @@ const layout = (title: string, body: string) => `
   <p style="color:#6b6b6b;font-size:12px;margin-top:24px">Messaggio automatico inviato dall'app GB Attività.</p>
 </div>`;
 
-const italianDate = (iso: string) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const table = (rows: [string, string | null | undefined][]) =>
+  `<table>${rows
+    .filter(([, v]) => v)
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:4px 12px 4px 0;color:#6b6b6b;vertical-align:top">${k}</td><td style="padding:4px 0">${esc(v!)}</td></tr>`,
+    )
+    .join("")}</table>`;
 
-export function confirmationEmail(name: string | undefined, req: TimeLogRequest, jobLabel: string) {
-  const rows: [string, string][] = [
-    ["Data", italianDate(req.workDate)],
-    ["Progetto / attività", jobLabel],
-    ["Ore", req.hours],
-    ["Fatturabile", req.billable ? "Sì" : "No"],
-    ["Descrizione", req.description],
-    ["Inserimento", req.source === "voice" ? "Vocale" : "Manuale"],
-  ];
-  const table = rows
-    .map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#6b6b6b">${k}</td><td style="padding:4px 0">${esc(v)}</td></tr>`)
-    .join("");
+export const italianDate = (iso: string) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString("it-IT", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+export function confirmationEmail(name: string | null, a: Activity) {
   return {
-    subject: `Attività registrata su Zoho People – ${req.workDate} (${req.hours})`,
+    subject: `Rapportino registrato – ${a.workDate} (${a.hours})`,
     html: layout(
-      "Attività registrata",
-      `<p>Ciao ${esc(name ?? "")}, l'attività è stata inviata correttamente su Zoho People.</p><table>${table}</table>`,
+      "Rapportino registrato",
+      `<p>Ciao ${esc(name ?? "")}, il rapportino è stato salvato correttamente.</p>${table([
+        ["Data", italianDate(a.workDate)],
+        ["Orario", a.startTime && a.endTime ? `${a.startTime} – ${a.endTime}` : null],
+        ["Ore", a.hours],
+        ["Cliente", a.customerName],
+        ["Commessa", a.projectName],
+        ["Tipo", a.activityTypeName],
+        ["Luogo", a.location],
+        ["Descrizione", a.description],
+        ["Materiali", a.materials],
+        ["Fatturabile", a.billable ? "Sì" : "No"],
+        ["Inserimento", a.source === "voice" ? "Vocale" : a.source === "trip_confirmation" ? "Conferma trasferta" : "Manuale"],
+      ])}`,
     ),
   };
 }
 
-export function reminderEmail(name: string | undefined, date: string) {
+export function reminderEmail(name: string | null, date: string) {
   return {
-    subject: "Promemoria: inserisci le attività di oggi su Zoho People",
+    subject: "Promemoria: inserisci le attività di oggi",
     html: layout(
       "Hai inserito le attività di oggi?",
-      `<p>Ciao ${esc(name ?? "")}, non risultano attività registrate su Zoho People per ${esc(italianDate(date))}.</p>
-       <p>Apri l'app <b>GB Attività</b> per inserirle in pochi secondi, anche a voce.</p>`,
+      `<p>Ciao ${esc(name ?? "")}, non risultano rapportini registrati per ${esc(italianDate(date))}.</p>
+       <p>Apri l'app <b>GB Attività</b> per inserirli in pochi secondi, anche a voce.</p>`,
     ),
   };
 }
 
+function tripTable(trip: Trip) {
+  return table([
+    ["Data", italianDate(trip.tripDate)],
+    ["Orario", trip.startTime && trip.endTime ? `${trip.startTime} – ${trip.endTime}` : null],
+    ["Destinazione", trip.destination],
+    ["Cliente", trip.customerName],
+    ["Commessa", trip.projectName],
+    ["Organizzata da", trip.organizer.name],
+    ["Partecipanti", trip.participants.map((p) => p.name).join(", ")],
+    ["Attività", trip.description],
+  ]);
+}
+
+export function tripInvitationEmail(participantName: string, trip: Trip) {
+  return {
+    subject: `Conferma trasferta del ${trip.tripDate} – ${trip.destination}`,
+    html: layout(
+      "Conferma la tua partecipazione alla trasferta",
+      `<p>Ciao ${esc(participantName)}, ${esc(trip.organizer.name)} ha indicato che hai partecipato a questa trasferta.</p>
+       ${tripTable(trip)}
+       <p>Apri l'app <b>GB Attività</b>, sezione <b>Trasferte</b>, per confermare o rifiutare.</p>`,
+    ),
+  };
+}
+
+export function tripResponseEmail(trip: Trip, responderName: string, confirmed: boolean, note: string | null) {
+  const verb = confirmed ? "ha confermato" : "ha rifiutato";
+  return {
+    subject: `${responderName} ${verb} la trasferta del ${trip.tripDate}`,
+    html: layout(
+      `Trasferta ${confirmed ? "confermata" : "rifiutata"}`,
+      `<p>${esc(responderName)} ${verb} la partecipazione alla trasferta.${note ? ` Nota: <i>${esc(note)}</i>` : ""}</p>
+       ${tripTable(trip)}`,
+    ),
+  };
+}

@@ -1,20 +1,45 @@
 import { z } from "zod";
 
+const bool = z
+  .union([z.boolean(), z.string()])
+  .transform((v) => (typeof v === "boolean" ? v : ["1", "true", "yes", "si", "sì"].includes(v.toLowerCase())));
+
 const schema = z.object({
   PORT: z.coerce.number().default(8080),
+
+  // Microsoft Entra ID (SSO) ---------------------------------------------------
   AZURE_TENANT_ID: z.string().min(1),
   AZURE_API_CLIENT_ID: z.string().min(1),
   ALLOWED_EMAIL_DOMAINS: z.string().default(""),
+  /** Create the user on first Microsoft login; when false users must be pre-loaded in the users table. */
+  AUTO_PROVISION_USERS: bool.default(true),
+
+  // Email via Microsoft Graph ---------------------------------------------------
   GRAPH_CLIENT_ID: z.string().default(""),
   GRAPH_CLIENT_SECRET: z.string().default(""),
   MAIL_SENDER: z.string().default(""),
-  ZOHO_ACCOUNTS_URL: z.string().url().default("https://accounts.zoho.eu"),
-  ZOHO_PEOPLE_URL: z.string().url().default("https://people.zoho.eu"),
-  ZOHO_CLIENT_ID: z.string().min(1),
-  ZOHO_CLIENT_SECRET: z.string().min(1),
-  ZOHO_REFRESH_TOKEN: z.string().min(1),
+
+  // Database ------------------------------------------------------------------
+  DB_CLIENT: z.enum(["mssql", "mysql"]).default("mssql"),
+  DB_HOST: z.string().default("localhost"),
+  DB_PORT: z.coerce.number().optional(),
+  DB_USER: z.string().default(""),
+  DB_PASSWORD: z.string().default(""),
+  DB_NAME: z.string().default("gb_attivita"),
+  /** SQL Server: encrypt the connection (required by Azure SQL). */
+  DB_ENCRYPT: bool.default(true),
+  /** SQL Server: accept self-signed certificates (on-premise servers). */
+  DB_TRUST_SERVER_CERTIFICATE: bool.default(false),
+  DB_POOL_MAX: z.coerce.number().default(10),
+  /** Run schema migrations at startup. Set false when the DBA manages the schema with docs/sql/*.sql. */
+  DB_AUTO_MIGRATE: bool.default(true),
+
+  // Ollama --------------------------------------------------------------------
+  OLLAMA_BASE_URL: z.string().default(""),
+  OLLAMA_MODEL: z.string().default("llama3.1:8b"),
+  OLLAMA_TIMEOUT_MS: z.coerce.number().default(60_000),
+
   DEFAULT_TIME_ZONE: z.string().default("Europe/Rome"),
-  DATA_DIR: z.string().default("./data"),
 });
 
 export type Config = z.infer<typeof schema>;

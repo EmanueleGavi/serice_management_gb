@@ -63,7 +63,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
-     * Loads the employee profile from the backend (Zoho employee + preferences saved server side)
+     * Loads the employee profile from the backend (user record + preferences saved in the database)
      * and aligns the local reminders with it.
      */
     fun loadProfile() {

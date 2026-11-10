@@ -21,7 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Signed-in Microsoft (Entra ID) user. The email is the corporate one, used to match the Zoho People employee. */
+/** Signed-in Microsoft (Entra ID) user. The corporate email identifies the employee in the database. */
 data class SignedInUser(val email: String, val name: String?)
 
 class AuthRequiredException(cause: Throwable? = null) : Exception("Accesso Microsoft richiesto", cause)

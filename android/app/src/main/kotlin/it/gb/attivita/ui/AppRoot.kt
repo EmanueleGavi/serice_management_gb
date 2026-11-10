@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AddTask
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,12 +62,14 @@ import it.gb.attivita.SessionState
 import it.gb.attivita.ui.entry.EntryScreen
 import it.gb.attivita.ui.history.HistoryScreen
 import it.gb.attivita.ui.settings.SettingsScreen
+import it.gb.attivita.ui.trips.TripsScreen
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private enum class Dest(val route: String, val label: String, val title: String, val icon: ImageVector) {
-    Entry("entry", "Inserisci", "Nuova attività", Icons.Filled.AddTask),
-    History("history", "Riepilogo", "Riepilogo invii", Icons.AutoMirrored.Filled.List),
+    Entry("entry", "Rapportino", "Nuovo rapportino", Icons.Filled.AddTask),
+    Trips("trips", "Trasferte", "Trasferte", Icons.Filled.DirectionsCar),
+    History("history", "Riepilogo", "Riepilogo", Icons.AutoMirrored.Filled.List),
     Settings("settings", "Impostazioni", "Impostazioni", Icons.Filled.Settings),
 }
 
@@ -114,7 +120,7 @@ private fun LoginScreen(busy: Boolean, error: String?, onSignIn: () -> Unit) {
             Text("GB Attività", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Registra su Zoho People le attività svolte, anche a voce, e consulta lo storico di attività, ferie e permessi.",
+                "Compila i rapportini tecnici anche a voce, conferma le trasferte con i colleghi e consulta lo storico di attività, ferie e permessi.",
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
@@ -163,6 +169,12 @@ private fun Home(
         }
     }
 
+    // Trips waiting for my confirmation: shown as a badge on the Trasferte tab.
+    var pendingTrips by remember { mutableIntStateOf(0) }
+    LaunchedEffect(current) {
+        runCatching { container.api.trips(pendingOnly = true).size }.onSuccess { pendingTrips = it }
+    }
+
     val launchRequest by launchRequests.collectAsStateWithLifecycle()
     var voiceRequestId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(launchRequest) {
@@ -181,7 +193,15 @@ private fun Home(
                     NavigationBarItem(
                         selected = dest == current,
                         onClick = { navigate(nav, dest.route) },
-                        icon = { Icon(dest.icon, contentDescription = null) },
+                        icon = {
+                            if (dest == Dest.Trips && pendingTrips > 0) {
+                                BadgedBox(badge = { Badge { Text("$pendingTrips") } }) {
+                                    Icon(dest.icon, contentDescription = null)
+                                }
+                            } else {
+                                Icon(dest.icon, contentDescription = null)
+                            }
+                        },
                         label = { Text(dest.label) },
                     )
                 }
@@ -200,6 +220,9 @@ private fun Home(
                         onVoiceRequestHandled = { voiceRequestId = null },
                         showMessage = showMessage,
                     )
+                }
+                composable(Dest.Trips.route) {
+                    TripsScreen(container, showMessage, onPendingChanged = { pendingTrips = it })
                 }
                 composable(Dest.History.route) { HistoryScreen(container, showMessage) }
                 composable(Dest.Settings.route) {

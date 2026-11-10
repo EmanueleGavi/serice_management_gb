@@ -13,10 +13,10 @@ class VoiceActivityParserTest {
     private val parser = VoiceActivityParser { today }
 
     private val jobs = listOf(
-        Job("1", "Sviluppo", projectName = "Portale Clienti"),
-        Job("2", "Analisi requisiti", projectName = "Portale Clienti"),
-        Job("3", "Assistenza", projectName = "Gestionale Magazzino"),
-        Job("4", "Riunioni interne", projectName = "Attività interne"),
+        Project(1, "Sviluppo", customerName = "Portale Clienti"),
+        Project(2, "Analisi requisiti", customerName = "Portale Clienti"),
+        Project(3, "Assistenza", customerName = "Gestionale Magazzino"),
+        Project(4, "Riunioni interne", customerName = "Attività interne"),
     )
 
     @Test
@@ -28,7 +28,7 @@ class VoiceActivityParserTest {
         assertEquals(today.minusDays(1), r.date)
         assertEquals(210, r.minutes)
         assertEquals("03:30", r.hours)
-        assertEquals("1", r.job?.jobId)
+        assertEquals(1L, r.project?.id)
         assertEquals(false, r.billable)
         assertEquals("Sul portale clienti, sviluppo della pagina di login", r.description)
     }
@@ -38,7 +38,7 @@ class VoiceActivityParserTest {
         val r = parser.parse("Oggi due ore assistenza gestionale magazzino descrizione: risolto problema stampe", jobs)
         assertEquals(today, r.date)
         assertEquals(120, r.minutes)
-        assertEquals("3", r.job?.jobId)
+        assertEquals(3L, r.project?.id)
         assertEquals("Risolto problema stampe", r.description)
         assertNull(r.billable)
     }
@@ -58,7 +58,7 @@ class VoiceActivityParserTest {
     fun `time range`() {
         val r = parser.parse("dalle 9 alle 12:30 analisi requisiti portale", jobs)
         assertEquals(210, r.minutes)
-        assertEquals("2", r.job?.jobId)
+        assertEquals(2L, r.project?.id)
     }
 
     @Test
@@ -75,9 +75,9 @@ class VoiceActivityParserTest {
 
     @Test
     fun `fuzzy job matching tolerates recognition errors`() {
-        val (job, _) = parser.matchJob(parser.normalize("riunione interna di team"), jobs)
-        assertEquals("4", job?.jobId)
-        val (none, _) = parser.matchJob(parser.normalize("pranzo con il cliente"), jobs)
+        val (job, _) = parser.matchProject(parser.normalize("riunione interna di team"), jobs)
+        assertEquals(4L, job?.id)
+        val (none, _) = parser.matchProject(parser.normalize("pranzo con il cliente"), jobs)
         assertNull(none)
     }
 
@@ -85,9 +85,9 @@ class VoiceActivityParserTest {
     fun `missing fields are reported`() {
         val r = parser.parse("ho fatto delle cose", jobs)
         assertNull(r.minutes)
-        assertNull(r.job)
+        assertNull(r.project)
         assertTrue("ore" in r.missingFields)
-        assertTrue("progetto/attività" in r.missingFields)
+        assertTrue("commessa" in r.missingFields)
     }
 
     @Test
@@ -97,5 +97,10 @@ class VoiceActivityParserTest {
         assertEquals(90, Durations.parse("1,5"))
         assertEquals(480, Durations.parse("8"))
         assertNull(Durations.parse("1:75"))
+        assertEquals("09:30", Durations.clock("9.30"))
+        assertEquals("14:00", Durations.clock("14"))
+        assertNull(Durations.clock("25:00"))
+        assertEquals(210, Durations.between("9", "12:30"))
+        assertNull(Durations.between("12:00", "11:00"))
     }
 }

@@ -30,7 +30,7 @@ fun GbTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors, content = content)
 }
 
-/** Colors used for Zoho approval statuses (approved / rejected / pending). */
+/** Colors for approval / confirmation statuses (approved, confirmed, rejected, pending). */
 object StatusColors {
     val approved = Color(0xFF2E7D32)
     val rejected = Color(0xFFC62828)
@@ -39,9 +39,22 @@ object StatusColors {
     fun forStatus(status: String?): Color {
         val s = status?.lowercase().orEmpty()
         return when {
-            "approv" in s -> approved
+            "partial" in s -> pending
+            "approv" in s || s == "confirmed" -> approved
             "reject" in s || "rifiut" in s || "cancel" in s || "annull" in s -> rejected
             else -> pending
         }
     }
+}
+
+/** Italian label for statuses stored in the database. */
+fun statusLabel(status: String?): String = when (status?.lowercase()) {
+    "pending" -> "In attesa"
+    "approved" -> "Approvata"
+    "rejected" -> "Rifiutata"
+    "confirmed" -> "Confermata"
+    "partially_confirmed" -> "Parzialmente confermata"
+    "cancelled" -> "Annullata"
+    null -> "—"
+    else -> status
 }

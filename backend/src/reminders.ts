@@ -1,6 +1,6 @@
+import type { Repo } from "./db/repo.js";
 import { reminderEmail, type Mailer } from "./mail.js";
-import type { UserRecord, UserStore } from "./store.js";
-import type { ZohoPeople } from "./zoho.js";
+import type { UserRow } from "./types.js";
 
 export interface LocalTime {
   date: string; // yyyy-MM-dd
@@ -43,8 +43,8 @@ function parseHHmm(v: string): number | null {
 /** Window after the configured time in which a missed tick still sends the reminder. */
 const GRACE_MINUTES = 10;
 
-/** Reminder keys ("yyyy-MM-dd HH:mm") that are due now and not yet sent for this user. */
-export function dueReminderKeys(user: UserRecord, now: Date): { key: string; date: string }[] {
+/** Reminder keys ("yyyy-MM-dd HH:mm") that are due now for this user. */
+export function dueReminderKeys(user: Pick<UserRow, "preferences">, now: Date): { key: string; date: string }[] {
   const p = user.preferences;
   if (!p.emailReminders) return [];
   let local: LocalTime;
@@ -58,28 +58,22 @@ export function dueReminderKeys(user: UserRecord, now: Date): { key: string; dat
   for (const t of p.reminderTimes) {
     const at = parseHHmm(t);
     if (at === null) continue;
-    if (local.minutes >= at && local.minutes < at + GRACE_MINUTES) {
-      const key = `${local.date} ${t}`;
-      if (!user.remindersSent.includes(key)) due.push({ key, date: local.date });
-    }
+    if (local.minutes >= at && local.minutes < at + GRACE_MINUTES) due.push({ key: `${local.date} ${t}`, date: local.date });
   }
   return due;
 }
 
-/**
- * One scheduler tick: for each due reminder, emails the employee only if no activity
- * has been logged on Zoho People today.
- */
-export async function runReminderTick(store: UserStore, zoho: ZohoPeople, mailer: Mailer, now = new Date()) {
-  for (const user of store.all()) {
+/** One scheduler tick: emails the employees who have not logged any activity today. */
+export async function runReminderTick(repo: Repo, mailer: Mailer, now = new Date()) {
+  for (const user of await repo.allUsers()) {
     for (const { key, date } of dueReminderKeys(user, now)) {
       try {
-        const logs = await zoho.getTimeLogs(user.email, date, date);
-        if (logs.length === 0) {
-          const mail = reminderEmail(user.name, date);
+        if (await repo.reminderAlreadySent(user.id, key)) continue;
+        if ((await repo.countActivities(user.id, date)) === 0) {
+          const mail = reminderEmail(user.displayName, date);
           await mailer.send(user.email, mail.subject, mail.html);
         }
-        await store.upsert(user.email, (u) => u.remindersSent.push(key));
+        await repo.markReminderSent(user.id, key);
       } catch (e) {
         console.error(`Reminder for ${user.email} failed:`, (e as Error).message);
       }
@@ -87,13 +81,15 @@ export async function runReminderTick(store: UserStore, zoho: ZohoPeople, mailer
   }
 }
 
-export function startReminderScheduler(store: UserStore, zoho: ZohoPeople, mailer: Mailer): () => void {
+export function startReminderScheduler(repo: Repo, mailer: Mailer): () => void {
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
     running = true;
     try {
-      await runReminderTick(store, zoho, mailer);
+      await runReminderTick(repo, mailer);
+    } catch (e) {
+      console.error("Reminder tick failed:", (e as Error).message);
     } finally {
       running = false;
     }

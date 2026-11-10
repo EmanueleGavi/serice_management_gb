@@ -1,38 +1,87 @@
 import express, { type NextFunction, type Request, type Response } from "express";
+import type { Knex } from "knex";
 import { z } from "zod";
-import { confirmationEmail, type Mailer } from "./mail.js";
-import type { UserStore } from "./store.js";
-import type { ZohoPeople } from "./zoho.js";
-import { ZohoError } from "./zoho.js";
+import type { Repo } from "./db/repo.js";
+import { confirmationEmail, tripInvitationEmail, tripResponseEmail, type Mailer } from "./mail.js";
+import { draftReport, OllamaError, type LlmClient } from "./ollama.js";
+import { localTime } from "./reminders.js";
+import type { UserRow } from "./types.js";
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      account?: UserRow;
+    }
+  }
+}
 
 export interface AppDeps {
   auth: express.RequestHandler;
-  zoho: ZohoPeople;
+  repo: Repo;
   mailer: Mailer;
-  store: UserStore;
+  /** null when OLLAMA_BASE_URL is not configured. */
+  llm: LlmClient | null;
+  autoProvisionUsers: boolean;
+  defaultTimeZone: string;
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data nel formato yyyy-MM-dd");
-const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, "Orario nel formato HH:mm");
-
-const timeLogSchema = z.object({
-  workDate: isoDate,
-  jobId: z.string().min(1),
-  hours: z
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Orario nel formato HH:mm");
+const optionalId = z.number().int().positive().nullish();
+const optionalText = (max: number) =>
+  z
     .string()
-    .regex(/^\d{1,2}:[0-5]\d$/, "Ore nel formato HH:mm")
-    .refine((h) => {
-      const [hh, mm] = h.split(":").map(Number);
-      const total = hh * 60 + mm;
-      return total > 0 && total <= 24 * 60;
-    }, "Ore tra 00:01 e 24:00"),
-  description: z.string().trim().min(1).max(2000),
-  billable: z.boolean().default(true),
-  source: z.enum(["manual", "voice"]).default("manual"),
-});
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((v) => v || null);
+
+const activitySchema = z
+  .object({
+    workDate: isoDate,
+    startTime: hhmm.nullish(),
+    endTime: hhmm.nullish(),
+    minutes: z.number().int().positive().max(24 * 60).nullish(),
+    customerId: optionalId,
+    projectId: optionalId,
+    activityTypeId: optionalId,
+    location: optionalText(300),
+    description: z.string().trim().min(1, "Descrizione obbligatoria").max(4000),
+    materials: optionalText(2000),
+    billable: z.boolean().default(true),
+    source: z.enum(["manual", "voice"]).default("manual"),
+    trip: z
+      .object({
+        destination: z.string().trim().min(1).max(300),
+        participantIds: z.array(z.number().int().positive()).max(20).default([]),
+      })
+      .nullish(),
+  })
+  .transform((a, ctx) => {
+    let minutes = a.minutes ?? null;
+    if (a.startTime && a.endTime) {
+      const [sh, sm] = a.startTime.split(":").map(Number);
+      const [eh, em] = a.endTime.split(":").map(Number);
+      const diff = eh * 60 + em - (sh * 60 + sm);
+      if (diff <= 0) ctx.addIssue({ code: "custom", message: "L'ora di fine deve seguire l'ora di inizio" });
+      minutes = diff;
+    }
+    if (!minutes || minutes <= 0) ctx.addIssue({ code: "custom", message: "Indica la durata o gli orari" });
+    return { ...a, minutes: minutes ?? 0 };
+  });
 
 const preferencesSchema = z.object({
-  reminderTimes: z.array(hhmm).max(10),
+  reminderTimes: z.array(z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/)).max(10),
   weekdaysOnly: z.boolean(),
   emailReminders: z.boolean(),
   emailConfirmations: z.boolean(),
@@ -46,103 +95,256 @@ const preferencesSchema = z.object({
   }, "Fuso orario non valido"),
 });
 
+const leaveSchema = z
+  .object({
+    leaveType: z.string().trim().min(1).max(50),
+    from: isoDate,
+    to: isoDate,
+    hours: hhmm.nullish(),
+    days: z.number().positive().max(366).nullish(),
+    reason: optionalText(500),
+  })
+  .refine((l) => l.from <= l.to, "La data di inizio deve precedere quella di fine");
+
 const rangeSchema = z.object({ from: isoDate, to: isoDate }).refine((r) => r.from <= r.to, "from deve precedere to");
 
-const today = () => new Date().toISOString().slice(0, 10);
+const respondSchema = z.object({
+  response: z.enum(["confirm", "reject"]),
+  note: optionalText(500),
+  /** On confirm, also create the participant's own activity copied from the organizer's one. */
+  createActivity: z.boolean().default(true),
+});
 
-export function createApp({ auth, zoho, mailer, store }: AppDeps) {
+export function createApp(deps: AppDeps) {
+  const { auth, repo, mailer, llm } = deps;
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "64kb" }));
 
-  app.get("/health", (_req, res) => {
-    res.json({ ok: true });
+  app.get("/health", async (_req, res) => {
+    await repo.db.raw("select 1 as ok");
+    res.json({ ok: true, ai: Boolean(llm) });
   });
 
-  app.use("/api", auth);
-
-  /** Ensures the user exists locally and is linked to the Zoho People employee. */
-  async function ensureUser(req: Request) {
-    const { email, name } = req.user!;
-    const existing = store.get(email);
-    if (existing?.zohoEmployeeId) return existing;
-    const employee = await zoho.findEmployee(email);
-    return store.upsert(email, (u) => {
-      u.name = employee?.name ?? name ?? u.name;
-      u.zohoEmployeeId = employee?.employeeId ?? employee?.recordId ?? u.zohoEmployeeId;
-    });
-  }
-
-  app.get("/api/me", async (req, res) => {
-    const user = await ensureUser(req);
-    if (!user.zohoEmployeeId) {
-      return res.status(404).json({
-        error: `Nessun dipendente Zoho People associato a ${user.email}. Contatta l'amministratore.`,
-      });
+  // Microsoft token -> user row (created on first login when allowed)
+  app.use("/api", auth, async (req, res, next) => {
+    const account = await repo.ensureUser(req.user!, deps.autoProvisionUsers, deps.defaultTimeZone);
+    if (!account) {
+      return res.status(403).json({ error: `Utente ${req.user!.email} non abilitato. Contatta l'amministratore.` });
     }
-    res.json({ email: user.email, name: user.name, zohoEmployeeId: user.zohoEmployeeId, preferences: user.preferences });
+    req.account = account;
+    next();
+  });
+
+  const me = (req: Request) => req.account!;
+  const todayFor = (u: UserRow) => localTime(new Date(), u.preferences.timeZone).date;
+
+  /** Best-effort email: failures are logged, never block the request. */
+  const sendMail = async (to: string, mail: { subject: string; html: string }) => {
+    try {
+      await mailer.send(to, mail.subject, mail.html);
+      return true;
+    } catch (e) {
+      console.error(`Email to ${to} failed:`, (e as Error).message);
+      return false;
+    }
+  };
+
+  // ---------------------------------------------------------------- profile
+
+  app.get("/api/me", (req, res) => {
+    const u = me(req);
+    res.json({ id: u.id, email: u.email, name: u.displayName, preferences: u.preferences });
   });
 
   app.put("/api/me/preferences", async (req, res) => {
     const prefs = preferencesSchema.parse(req.body);
-    const user = await store.upsert(req.user!.email, (u) => {
-      u.preferences = { ...prefs, reminderTimes: [...new Set(prefs.reminderTimes)].sort() };
-    });
-    res.json(user.preferences);
+    const normalized = {
+      ...prefs,
+      reminderTimes: [...new Set(prefs.reminderTimes.map((t) => t.padStart(5, "0")))].sort(),
+    };
+    await repo.savePreferences(me(req).id, normalized);
+    res.json(normalized);
   });
 
-  app.get("/api/jobs", async (req, res) => {
-    res.json(await zoho.getJobs(req.user!.email));
+  // ---------------------------------------------------------------- catalog
+
+  app.get("/api/catalog", async (_req, res) => {
+    res.json({ ...(await repo.catalog()), aiEnabled: Boolean(llm) });
   });
 
-  app.post("/api/timelogs", async (req, res) => {
-    const body = timeLogSchema.parse(req.body);
-    if (body.workDate > today()) return res.status(400).json({ error: "Non è possibile inserire attività future" });
+  app.get("/api/users", async (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q : undefined;
+    res.json(await repo.listColleagues(me(req).id, q));
+  });
 
-    const email = req.user!.email;
-    const id = await zoho.addTimeLog(email, body);
-    const user = await store.upsert(email, (u) => {
-      u.name ??= req.user!.name;
-      u.submissions.push({
-        at: new Date().toISOString(),
-        workDate: body.workDate,
-        jobId: body.jobId,
-        hours: body.hours,
-        source: body.source,
-        zohoId: id,
-      });
-    });
+  // ---------------------------------------------------------------- AI draft (Ollama)
 
-    let emailSent = false;
-    if (user.preferences.emailConfirmations) {
-      try {
-        const job = (await zoho.getJobs(email).catch(() => [])).find((j) => j.jobId === body.jobId);
-        const label = job ? [job.projectName, job.jobName].filter(Boolean).join(" · ") : body.jobId;
-        const mail = confirmationEmail(user.name, body, label);
-        await mailer.send(email, mail.subject, mail.html);
-        emailSent = true;
-      } catch (e) {
-        console.error(`Confirmation email to ${email} failed:`, (e as Error).message);
-      }
+  app.post("/api/reports/draft", async (req, res) => {
+    if (!llm) return res.status(503).json({ error: "Compilazione automatica non configurata (Ollama)" });
+    const { transcript } = z.object({ transcript: z.string().trim().min(3).max(5000) }).parse(req.body);
+    const user = me(req);
+    const [catalog, colleagues] = await Promise.all([repo.catalog(), repo.listColleagues(user.id)]);
+    try {
+      const draft = await draftReport(llm, transcript, { today: todayFor(user), ...catalog, colleagues });
+      res.json(draft);
+    } catch (e) {
+      if (e instanceof OllamaError) return res.status(502).json({ error: e.message });
+      throw e;
     }
-    res.status(201).json({ id, message: "Attività registrata su Zoho People", emailSent });
   });
 
-  app.get("/api/timelogs", async (req, res) => {
-    const { from, to } = rangeSchema.parse(req.query);
-    res.json(await zoho.getTimeLogs(req.user!.email, from, to));
+  // ---------------------------------------------------------------- activities
+
+  async function validateRefs(a: { customerId?: number | null; projectId?: number | null; activityTypeId?: number | null }) {
+    const checks: [string, "customers" | "projects" | "activity_types", number | null | undefined][] = [
+      ["Cliente", "customers", a.customerId],
+      ["Commessa", "projects", a.projectId],
+      ["Tipo attività", "activity_types", a.activityTypeId],
+    ];
+    for (const [label, table, id] of checks) {
+      if (id && !(await repo.exists(table, id))) throw new HttpError(400, `${label} non valido`);
+    }
+  }
+
+  app.post("/api/activities", async (req, res) => {
+    const a = activitySchema.parse(req.body);
+    const user = me(req);
+    if (a.workDate > todayFor(user)) throw new HttpError(400, "Non è possibile inserire attività future");
+    await validateRefs(a);
+
+    let participantIds: number[] = [];
+    if (a.trip) {
+      participantIds = [...new Set(a.trip.participantIds)].filter((id) => id !== user.id);
+      const existing = await repo.existingUserIds(participantIds);
+      if (existing.length !== participantIds.length) throw new HttpError(400, "Uno o più colleghi non esistono");
+    }
+
+    const { activityId, tripId } = await repo.db.transaction(async (trx: Knex.Transaction) => {
+      const tripId = a.trip
+        ? await repo.createTrip(
+            user.id,
+            {
+              tripDate: a.workDate,
+              destination: a.trip.destination,
+              customerId: a.customerId,
+              projectId: a.projectId,
+              startTime: a.startTime,
+              endTime: a.endTime,
+              description: a.description,
+            },
+            participantIds,
+            trx,
+          )
+        : null;
+      const activityId = await repo.createActivity(user.id, { ...a, tripId }, trx);
+      return { activityId, tripId };
+    });
+
+    const activity = (await repo.getActivity(activityId))!;
+    let emailSent = false;
+    if (user.preferences.emailConfirmations) emailSent = await sendMail(user.email, confirmationEmail(user.displayName, activity));
+
+    if (tripId) {
+      const trip = (await repo.getTrip(tripId, user.id))!;
+      await Promise.all(
+        trip.participants
+          .filter((p) => p.role === "participant")
+          .map((p) => sendMail(p.email, tripInvitationEmail(p.name, trip))),
+      );
+    }
+    res.status(201).json({ activity, emailSent, tripId });
   });
+
+  app.get("/api/activities", async (req, res) => {
+    const { from, to } = rangeSchema.parse(req.query);
+    res.json(await repo.listActivities(me(req).id, from, to));
+  });
+
+  // ---------------------------------------------------------------- trips (multi-employee confirmation)
+
+  app.get("/api/trips", async (req, res) => {
+    const q = z
+      .object({ scope: z.enum(["pending", "all"]).default("all"), from: isoDate.optional(), to: isoDate.optional() })
+      .parse(req.query);
+    res.json(await repo.listTrips(me(req).id, { pendingForMe: q.scope === "pending", from: q.from, to: q.to }));
+  });
+
+  app.get("/api/trips/:id", async (req, res) => {
+    const trip = await repo.getTrip(Number(req.params.id), me(req).id);
+    if (!trip) throw new HttpError(404, "Trasferta non trovata");
+    res.json(trip);
+  });
+
+  app.post("/api/trips/:id/respond", async (req, res) => {
+    const body = respondSchema.parse(req.body);
+    const user = me(req);
+    const tripId = Number(req.params.id);
+    const trip = await repo.getTrip(tripId, user.id);
+    if (!trip) throw new HttpError(404, "Trasferta non trovata");
+    if (trip.myRole === "organizer") throw new HttpError(400, "L'organizzatore non deve confermare la propria trasferta");
+    if (trip.myStatus !== "pending") throw new HttpError(409, "Hai già risposto a questa trasferta");
+
+    const confirmed = body.response === "confirm";
+    // Read outside the transaction: inside it only `trx` may be used.
+    const source = confirmed && body.createActivity ? await repo.findTripActivity(tripId, trip.organizer.id) : null;
+    await repo.db.transaction(async (trx: Knex.Transaction) => {
+      let activityId: number | null = null;
+      {
+        if (source) {
+          activityId = await repo.createActivity(
+            user.id,
+            {
+              workDate: source.workDate,
+              startTime: source.startTime,
+              endTime: source.endTime,
+              minutes: source.minutes,
+              customerId: source.customerId,
+              projectId: source.projectId,
+              activityTypeId: source.activityTypeId,
+              location: source.location,
+              description: source.description,
+              materials: null,
+              billable: source.billable,
+              source: "trip_confirmation",
+              tripId,
+            },
+            trx,
+          );
+        }
+      }
+      await repo.setParticipantStatus(tripId, user.id, confirmed ? "confirmed" : "rejected", body.note, activityId, trx);
+      await repo.refreshTripStatus(tripId, trx);
+    });
+
+    const updated = (await repo.getTrip(tripId, user.id))!;
+    await sendMail(
+      trip.organizer.email,
+      tripResponseEmail(updated, user.displayName ?? user.email, confirmed, body.note),
+    );
+    res.json(updated);
+  });
+
+  // ---------------------------------------------------------------- leave
 
   app.get("/api/leaves", async (req, res) => {
     const { from, to } = rangeSchema.parse(req.query);
-    res.json(await zoho.getLeaves(req.user!.email, from, to));
+    res.json(await repo.listLeaves(me(req).id, from, to));
   });
+
+  app.post("/api/leaves", async (req, res) => {
+    const l = leaveSchema.parse(req.body);
+    const id = await repo.createLeave(me(req).id, l);
+    res.status(201).json({ id });
+  });
+
+  // ---------------------------------------------------------------- errors
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof z.ZodError) {
-      return res.status(400).json({ error: "Dati non validi", details: err.issues.map((i) => i.message).join("; ") });
+      return res.status(400).json({ error: err.issues.map((i) => i.message).join("; ") });
     }
-    if (err instanceof ZohoError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
     console.error(err);
     res.status(500).json({ error: "Errore interno" });
   });

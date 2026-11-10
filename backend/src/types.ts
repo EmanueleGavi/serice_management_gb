@@ -1,41 +1,93 @@
 /** Shapes shared with the Android app (see android/core/.../Models.kt). */
 
-export interface Job {
-  jobId: string;
-  jobName: string;
-  projectName?: string;
-  clientName?: string;
+export interface Customer {
+  id: number;
+  name: string;
+  code?: string | null;
 }
 
-export interface TimeLogRequest {
-  workDate: string; // yyyy-MM-dd
-  jobId: string;
-  hours: string; // HH:mm
-  description: string;
-  billable: boolean;
-  source: "manual" | "voice";
+export interface Project {
+  id: number;
+  name: string;
+  code?: string | null;
+  customerId?: number | null;
+  customerName?: string | null;
 }
 
-export interface TimeLog {
-  id: string;
+export interface ActivityType {
+  id: number;
+  name: string;
+}
+
+export interface Colleague {
+  id: number;
+  name: string;
+  email: string;
+}
+
+export type ParticipantStatus = "pending" | "confirmed" | "rejected";
+export type TripStatus = "pending" | "confirmed" | "partially_confirmed" | "cancelled";
+
+export interface TripParticipant {
+  userId: number;
+  name: string;
+  email: string;
+  role: "organizer" | "participant";
+  status: ParticipantStatus;
+  respondedAt?: string | null;
+  note?: string | null;
+}
+
+export interface Trip {
+  id: number;
+  tripDate: string;
+  destination: string;
+  customerName?: string | null;
+  projectName?: string | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  description?: string | null;
+  status: TripStatus;
+  organizer: Colleague;
+  participants: TripParticipant[];
+  /** Status of the calling user in this trip. */
+  myStatus: ParticipantStatus;
+  myRole: "organizer" | "participant";
+}
+
+export interface Activity {
+  id: number;
   workDate: string;
-  jobName?: string;
-  projectName?: string;
+  startTime?: string | null;
+  endTime?: string | null;
+  minutes: number;
   hours: string;
-  description?: string;
+  customerId?: number | null;
+  customerName?: string | null;
+  projectId?: number | null;
+  projectName?: string | null;
+  activityTypeId?: number | null;
+  activityTypeName?: string | null;
+  location?: string | null;
+  description: string;
+  materials?: string | null;
   billable: boolean;
-  approvalStatus?: string;
+  source: string;
+  tripId?: number | null;
+  tripStatus?: TripStatus | null;
+  createdAt: string;
 }
 
 export interface LeaveRecord {
-  id: string;
+  id: number;
   leaveType: string;
   from: string;
   to: string;
-  days?: number;
-  hours?: string;
+  hours?: string | null;
+  days?: number | null;
   status: string;
-  reason?: string;
+  reason?: string | null;
+  createdAt: string;
 }
 
 export interface Preferences {
@@ -46,11 +98,11 @@ export interface Preferences {
   timeZone: string;
 }
 
-export interface Employee {
-  employeeId?: string;
-  recordId?: string;
-  name?: string;
+export interface UserRow {
+  id: number;
   email: string;
+  displayName: string | null;
+  preferences: Preferences;
 }
 
 export const defaultPreferences = (timeZone: string): Preferences => ({
@@ -60,3 +112,6 @@ export const defaultPreferences = (timeZone: string): Preferences => ({
   emailConfirmations: true,
   timeZone,
 });
+
+export const formatMinutes = (min: number) =>
+  `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;

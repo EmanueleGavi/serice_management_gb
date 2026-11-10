@@ -99,10 +99,9 @@ fun SettingsScreen(
             Column(Modifier.padding(16.dp)) {
                 Text(user.name ?: profile?.name ?: user.email, style = MaterialTheme.typography.titleMedium)
                 Text(user.email, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    profile?.zohoEmployeeId?.let { "Dipendente Zoho People: $it" } ?: "Profilo Zoho People non collegato",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                if (profile == null) {
+                    Text("Profilo non ancora caricato dal server", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -135,11 +134,11 @@ fun SettingsScreen(
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(vertical = 8.dp)) {
                 SwitchRow(
-                    "Promemoria via email se non hai inserito attività",
+                    "Promemoria via email se non hai inserito rapportini",
                     prefs.emailReminders,
                 ) { save(prefs.copy(emailReminders = it)) }
                 SwitchRow(
-                    "Conferma via email di ogni attività inviata",
+                    "Conferma via email di ogni rapportino salvato",
                     prefs.emailConfirmations,
                 ) { save(prefs.copy(emailConfirmations = it)) }
             }

@@ -1,75 +1,78 @@
 # GB Attività
 
-App Android per registrare su **Zoho People** le attività svolte dai dipendenti, con accesso tramite **Microsoft SSO** (Entra ID / Office 365).
+App Android per i **rapportini tecnici** dei dipendenti:
+
+- accesso con **Microsoft SSO** (Entra ID / Office 365);
+- dati salvati su un database **SQL Server** oppure **MySQL**;
+- compilazione automatica del rapportino da **registrazione vocale** tramite **Ollama**;
+- **conferma delle trasferte** da parte dei colleghi che vi hanno partecipato.
 
 ## Funzionalità
 
 | Area | Cosa fa |
 |---|---|
-| **Accesso** | Login unico con l'account Microsoft aziendale (MSAL). Se sul telefono c'è Microsoft Authenticator o Company Portal, l'accesso è automatico (SSO). L'email aziendale identifica il dipendente su Zoho People. |
-| **Inserimento manuale** | Data, progetto/attività (job di Zoho, con ricerca), ore (`3:30` o `3,5`), descrizione, fatturabile sì/no. |
-| **Inserimento vocale** | Si preme *Detta* e si parla, ad esempio *"Ieri 3 ore e mezza sul portale clienti, sviluppo della pagina di login, non fatturabile"*. L'app riconosce data, ore, progetto (anche con piccoli errori di trascrizione), fatturabilità e descrizione, e compila il modulo. L'utente controlla i dati e invia. |
-| **Riepilogo** | Scheda *Attività*: storico degli invii su Zoho (7/30/90 giorni), con totale per giorno e stato di approvazione. Scheda *Ferie e permessi*: richieste dell'anno con il loro stato (approvata, in attesa, rifiutata). |
-| **Notifiche push** | Promemoria agli orari scelti dall'utente (predefiniti 12:30 e 17:30, solo nei giorni feriali). Dalla notifica si apre direttamente il modulo, oppure si avvia subito la dettatura. |
-| **Email aziendale** | Conferma via email di ogni attività inviata. Promemoria via email agli stessi orari, **solo se** quel giorno non risulta nessuna attività su Zoho. Le email partono da una casella aziendale tramite Microsoft Graph. |
+| **Accesso** | Login unico con l'account Microsoft aziendale (MSAL). Con Microsoft Authenticator o Company Portal sul telefono, l'accesso è automatico. Al primo accesso l'utente viene creato nel database; l'opzione si può disattivare per ammettere solo utenti già censiti. |
+| **Rapportino manuale** | Data, ora di inizio e di fine (oppure solo la durata), cliente, commessa, tipo di attività, luogo, descrizione dell'intervento, materiali utilizzati, fatturabile sì/no. |
+| **Rapportino vocale** | Si preme *Detta* e si descrive l'intervento, ad esempio: *"Stamattina dalle 8:30 alle 12 da Acme, manutenzione impianto antincendio, sostituito sensore fumo, ero con Luigi Verdi"*. Il riconoscimento vocale di Android produce il testo. Il backend lo invia a **Ollama**, che restituisce i campi del rapportino. Il backend controlla ogni campo sul database: clienti, commesse e colleghi inesistenti vengono scartati. L'utente controlla e salva. Se Ollama non è configurato o non risponde, l'app usa un riconoscitore di base che funziona sul telefono. |
+| **Trasferte** | Nel rapportino si attiva *Trasferta con colleghi*, si indica la destinazione e si scelgono i colleghi. Ognuno riceve un'email e trova la richiesta nella sezione **Trasferte**, segnalata da un badge. Il collega conferma ("Ho partecipato"), e in quel caso il rapportino viene copiato anche tra i suoi, oppure rifiuta indicando un motivo. L'organizzatore riceve un'email per ogni risposta. Stato della trasferta: *in attesa*, poi *confermata* oppure *parzialmente confermata*. |
+| **Riepilogo** | *Rapportini*: storico degli ultimi 7, 30 o 90 giorni, con totali per giorno e stato della trasferta. *Ferie e permessi*: richieste inviate e loro stato. Le nuove richieste si fanno dall'app; l'approvazione avviene nel back office. |
+| **Notifiche push** | Promemoria agli orari scelti dall'utente (predefiniti 12:30 e 17:30, solo nei giorni feriali). Dalla notifica si apre il modulo o si avvia subito la dettatura. |
+| **Email aziendale** | Inviate via Microsoft Graph: conferma di ogni rapportino salvato, promemoria se in quel giorno non ci sono rapportini, inviti e risposte per le trasferte. |
 
 ## Architettura
 
 ```
-┌──────────────────────┐   token Microsoft   ┌──────────────────────┐   OAuth Zoho    ┌──────────────┐
-│  App Android         │ ──────────────────▶ │  Backend (Node/TS)   │ ──────────────▶ │ Zoho People  │
-│  Kotlin + Compose    │   (scope API)       │  - verifica token    │                 └──────────────┘
-│  - MSAL (SSO)        │                     │  - proxy Zoho        │   Graph API     ┌──────────────┐
-│  - voce → modulo     │ ◀────────────────── │  - email conferma    │ ──────────────▶ │ Exchange /   │
-│  - notifiche locali  │      JSON           │  - email promemoria  │   (Mail.Send)   │ Outlook      │
-└──────────────────────┘                     └──────────────────────┘                 └──────────────┘
+┌──────────────────────┐  token Microsoft  ┌───────────────────────┐        ┌──────────────────────┐
+│  App Android         │ ────────────────▶ │  Backend Node/TS      │ ─────▶ │ SQL Server / MySQL   │
+│  Kotlin + Compose    │                   │  - verifica token SSO │        └──────────────────────┘
+│  - MSAL (SSO)        │                   │  - API REST           │ ─────▶ ┌──────────────────────┐
+│  - voce → testo      │ ◀──────────────── │  - trasferte          │        │ Ollama (LLM locale)  │
+│  - notifiche locali  │      JSON         │  - email, promemoria  │        └──────────────────────┘
+└──────────────────────┘                   └───────────────────────┘ ─────▶  Microsoft Graph (email)
 ```
 
-Perché serve un backend:
+L'app non si collega direttamente né al database né a Ollama: tutto passa dal backend. Questo perché:
 
-- Le credenziali OAuth di Zoho e il segreto per inviare email **non devono stare nell'app**.
-- Il backend ricava l'email del dipendente **dal token Microsoft già verificato**, quindi ognuno può leggere e scrivere solo i propri dati.
-- Le email di promemoria partono anche se il telefono è spento.
+- le credenziali del database e l'indirizzo di Ollama restano sul server;
+- il backend identifica il dipendente **dal token Microsoft già verificato**, quindi ognuno vede e modifica solo i propri dati;
+- il backend controlla ogni valore proposto da Ollama prima di restituirlo all'app.
 
 ```
 android/
-  core/   logica pura Kotlin, testata: parser vocale italiano, pianificazione promemoria, modelli
-  app/    app Android (Jetpack Compose, MSAL, AlarmManager, riconoscimento vocale)
-backend/  API Node.js + TypeScript (Express, jose, zod) e scheduler delle email
-docs/     SETUP.md: configurazione di Azure, Zoho e della build
+  core/      logica Kotlin pura e testata: modelli, parser vocale di riserva, pianificazione promemoria
+  app/       app Android (Jetpack Compose, MSAL, AlarmManager, riconoscimento vocale)
+backend/
+  src/db/    migrazioni (SQL Server, MySQL e SQLite per i test) e accesso ai dati
+  src/ollama.ts   client Ollama e prompt del rapportino
+  src/app.ts      API REST
+docs/
+  SETUP.md       configurazione di Azure, database, Ollama e build
+  DATABASE.md    schema del database
+  sql/           script DDL generati per SQL Server e MySQL
+docker-compose.yml   ambiente di sviluppo locale: MySQL, Ollama e API
 ```
 
-## Avvio rapido
+## Avvio rapido (sviluppo)
 
-1. Configura Microsoft Entra ID e Zoho seguendo [docs/SETUP.md](docs/SETUP.md).
-2. Backend:
-   ```bash
-   cd backend
-   cp .env.example .env   # e compila i valori
-   npm install
-   npm run dev            # oppure: docker build -t gb-attivita-api . && docker run --env-file .env -p 8080:8080 -v gb-data:/data gb-attivita-api
-   ```
-3. App: copia `android/local.properties.example` in `android/local.properties`, compila i valori, poi apri `android/` con Android Studio, oppure:
-   ```bash
-   cd android && ./gradlew :app:assembleDebug
-   ```
+```bash
+cp backend/.env.example backend/.env    # compila almeno AZURE_TENANT_ID e AZURE_API_CLIENT_ID
+docker compose up -d                    # MySQL + Ollama + API su :8080
+docker compose exec ollama ollama pull llama3.1:8b
+```
+
+All'avvio il backend crea o aggiorna da solo le tabelle. Per farlo senza avviare il server: `npm run migrate`. Clienti e commesse si caricano nelle tabelle `customers` e `projects` (vedi [docs/DATABASE.md](docs/DATABASE.md)).
+
+App: copia `android/local.properties.example` in `android/local.properties`, compila i valori, poi apri `android/` con Android Studio, oppure:
+
+```bash
+cd android && ./gradlew :app:assembleDebug
+```
 
 ## Test
 
 ```bash
-cd backend && npm test                 # API, client Zoho, promemoria email
-cd android && ./gradlew :core:test     # parser vocale, pianificazione notifiche
+cd backend && npm test               # API, trasferte, Ollama (simulato), promemoria: su SQLite in memoria
+cd android && ./gradlew :core:test   # parser vocale di riserva, pianificazione notifiche
 ```
 
-La CI (`.github/workflows/ci.yml`) esegue i test e compila l'APK di debug a ogni push. L'APK si scarica come artifact della build.
-
-## Esempi di frasi riconosciute
-
-| Frase | Risultato |
-|---|---|
-| "Oggi due ore assistenza gestionale magazzino descrizione: risolto problema stampe" | oggi · 02:00 · Gestionale Magazzino / Assistenza · "Risolto problema stampe" |
-| "Dalle 9 alle 12:30 analisi requisiti portale" | 03:30 · Portale Clienti / Analisi requisiti |
-| "Lunedì scorso un'ora e un quarto di riunioni interne" | lunedì precedente · 01:15 |
-| "Il 15 ottobre 4 ore sviluppo, non fatturabile" | 15/10 · 04:00 · non fatturabile |
-
-Se un dato non viene riconosciuto, l'app indica quale manca e lo si completa a mano.
+La CI (`.github/workflows/ci.yml`) esegue i test e compila l'APK di debug. Perché parta, le GitHub Actions devono essere abilitate sul repository.

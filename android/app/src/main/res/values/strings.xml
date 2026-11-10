@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">GB Attività</string>
     <string name="reminder_channel_name">Promemoria attività</string>
-    <string name="reminder_channel_description">Ricorda di inserire su Zoho People le attività svolte</string>
-    <string name="reminder_title">Hai inserito le attività di oggi?</string>
-    <string name="reminder_text">Tocca per registrare su Zoho People il lavoro svolto, anche a voce.</string>
+    <string name="reminder_channel_description">Ricorda di compilare i rapportini delle attività svolte</string>
+    <string name="reminder_title">Hai compilato i rapportini di oggi?</string>
+    <string name="reminder_text">Tocca per compilare il rapportino, anche a voce.</string>
 </resources>

@@ -10,25 +10,41 @@ data class ParsedActivity(
     val transcript: String,
     val date: LocalDate? = null,
     val minutes: Int? = null,
-    val job: Job? = null,
-    val jobScore: Double = 0.0,
+    val project: Project? = null,
+    val projectScore: Double = 0.0,
     val billable: Boolean? = null,
     val description: String? = null,
 ) {
-    /** Duration formatted as HH:mm, as expected by Zoho People. */
+    /** Duration formatted as HH:mm. */
     val hours: String? get() = minutes?.let { Durations.format(it) }
 
     /** Fields that could not be recognised and must be completed by the user. */
     val missingFields: List<String>
         get() = buildList {
             if (minutes == null) add("ore")
-            if (job == null) add("progetto/attività")
+            if (project == null) add("commessa")
             if (description.isNullOrBlank()) add("descrizione")
         }
 }
 
 object Durations {
     fun format(minutes: Int): String = "%02d:%02d".format(minutes / 60, minutes % 60)
+
+    /** Normalises a clock time ("9", "9.30", "09:30") to "HH:mm", or null when invalid. */
+    fun clock(text: String): String? {
+        val m = Regex("""^(\d{1,2})(?:[:.](\d{2}))?$""").matchEntire(text.trim()) ?: return null
+        val h = m.groupValues[1].toInt()
+        val min = m.groupValues[2].toIntOrNull() ?: 0
+        return if (h in 0..23 && min in 0..59) "%02d:%02d".format(h, min) else null
+    }
+
+    /** Minutes between two "HH:mm" times, or null when the end is not after the start. */
+    fun between(start: String, end: String): Int? {
+        val s = clock(start) ?: return null
+        val e = clock(end) ?: return null
+        val diff = e.substring(0, 2).toInt() * 60 + e.substring(3).toInt() - (s.substring(0, 2).toInt() * 60 + s.substring(3).toInt())
+        return diff.takeIf { it > 0 }
+    }
 
     /** Parses "HH:mm", "H.mm", "H,5" or plain hours; returns minutes or null. */
     fun parse(text: String): Int? {
@@ -48,9 +64,10 @@ object Durations {
 }
 
 /**
+ * Offline fallback used when Ollama is not configured or not reachable.
  * Rule-based Italian parser that turns sentences such as
  * "Ieri 3 ore e mezza sul progetto Alfa, sviluppo login, non fatturabile"
- * into the fields required by a Zoho People time log.
+ * into the fields of a technical report.
  *
  * It runs fully on device so it works offline and does not send voice data anywhere.
  */
@@ -58,7 +75,7 @@ class VoiceActivityParser(
     private val today: () -> LocalDate = { LocalDate.now() },
 ) {
 
-    fun parse(transcript: String, jobs: List<Job> = emptyList()): ParsedActivity {
+    fun parse(transcript: String, projects: List<Project> = emptyList()): ParsedActivity {
         val original = Normalizer.normalize(transcript.trim(), Normalizer.Form.NFC)
         val text = normalize(original)
         val consumed = mutableListOf<IntRange>()
@@ -66,15 +83,15 @@ class VoiceActivityParser(
         val date = findDate(text, consumed)
         val minutes = findDuration(text, consumed)
         val billable = findBillable(text, consumed)
-        val (job, score) = matchJob(text, jobs)
+        val (project, score) = matchProject(text, projects)
         val description = findDescription(original, text, consumed)
 
         return ParsedActivity(
             transcript = original,
             date = date,
             minutes = minutes?.takeIf { it in 1..(24 * 60) },
-            job = job,
-            jobScore = score,
+            project = project,
+            projectScore = score,
             billable = billable,
             description = description,
         )
@@ -267,11 +284,11 @@ class VoiceActivityParser(
         return null
     }
 
-    // ---------------------------------------------------------------- job matching
+    // ---------------------------------------------------------------- project matching
 
     private val stopWords = setOf(
         "il", "lo", "la", "le", "gli", "di", "del", "della", "dei", "per", "con", "sul", "sulla",
-        "the", "and", "and", "srl", "spa", "progetto", "commessa", "attivita", "job",
+        "the", "and", "srl", "spa", "progetto", "commessa", "attivita", "cliente",
     )
 
     private fun tokens(s: String): List<String> =
@@ -294,21 +311,22 @@ class VoiceActivityParser(
         else -> false
     }
 
-    internal fun matchJob(text: String, jobs: List<Job>): Pair<Job?, Double> {
-        if (jobs.isEmpty()) return null to 0.0
+    /** Best project (commessa) mentioned in the text, by project name and customer name. */
+    internal fun matchProject(text: String, projects: List<Project>): Pair<Project?, Double> {
+        if (projects.isEmpty()) return null to 0.0
         val textTokens = tokens(text)
-        var best: Job? = null
+        var best: Project? = null
         var bestScore = 0.0
-        for (job in jobs) {
-            val js = phraseScore(job.jobName, text, textTokens)
-            val ps = phraseScore(job.projectName, text, textTokens)
-            val score = maxOf(js, 0.85 * ps) + 0.15 * minOf(js, ps)
+        for (project in projects) {
+            val ps = phraseScore(project.name, text, textTokens)
+            val cs = phraseScore(project.customerName, text, textTokens)
+            val score = maxOf(ps, 0.85 * cs) + 0.15 * minOf(ps, cs)
             if (score > bestScore) {
-                best = job
+                best = project
                 bestScore = score
             }
         }
-        return if (bestScore >= MIN_JOB_SCORE) best to minOf(bestScore, 1.0) else null to bestScore
+        return if (bestScore >= MIN_MATCH_SCORE) best to minOf(bestScore, 1.0) else null to bestScore
     }
 
     // ---------------------------------------------------------------- description
@@ -339,7 +357,7 @@ class VoiceActivityParser(
     }
 
     companion object {
-        const val MIN_JOB_SCORE = 0.5
+        const val MIN_MATCH_SCORE = 0.5
 
         internal fun levenshtein(a: String, b: String): Int {
             val dp = IntArray(b.length + 1) { it }
