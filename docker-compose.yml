@@ -1,15 +1,20 @@
 # Local development stack: MySQL + Ollama + API with the web app/PWA (http://localhost:8080).
-# Usage:  cp backend/.env.example backend/.env  (fill the Microsoft values)  &&  docker compose up -d
+# Usage:  cp backend/.env.example backend/.env  (fill the Microsoft values)
+#         export MYSQL_PASSWORD=... MYSQL_ROOT_PASSWORD=...   (local dev passwords, not committed)
+#         docker compose up -d
 #         docker compose exec ollama ollama pull llama3.1:8b
+# Database and Ollama ports are bound to localhost only: they must not be
+# reachable from the LAN, let alone the internet. Do not reuse this file as
+# the production deployment.
 services:
   mysql:
     image: mysql:8.4
     environment:
       MYSQL_DATABASE: gb_attivita
       MYSQL_USER: gb_attivita
-      MYSQL_PASSWORD: gb_attivita
-      MYSQL_ROOT_PASSWORD: root
-    ports: ["3306:3306"]
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in your shell or a local .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in your shell or a local .env}
+    ports: ["127.0.0.1:3306:3306"]
     volumes: [mysql-data:/var/lib/mysql]
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
@@ -18,7 +23,7 @@ services:
 
   ollama:
     image: ollama/ollama:0.5.4
-    ports: ["11434:11434"]
+    ports: ["127.0.0.1:11434:11434"]
     volumes: [ollama-data:/root/.ollama]
 
   api:
@@ -29,7 +34,7 @@ services:
       DB_HOST: mysql
       DB_PORT: "3306"
       DB_USER: gb_attivita
-      DB_PASSWORD: gb_attivita
+      DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in your shell or a local .env}
       DB_NAME: gb_attivita
       OLLAMA_BASE_URL: http://ollama:11434
     ports: ["8080:8080"]

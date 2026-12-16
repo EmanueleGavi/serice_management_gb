@@ -5,6 +5,8 @@ import {
   formatMinutes,
   type Activity,
   type ActivityType,
+  type AdminLeaveRecord,
+  type AdminUser,
   type Colleague,
   type Customer,
   type LeaveRecord,
@@ -14,6 +16,7 @@ import {
   type Trip,
   type TripParticipant,
   type TripStatus,
+  type UserRole,
   type UserRow,
 } from "../types.js";
 
@@ -87,6 +90,7 @@ export class Repo {
       id: Number(r.id),
       email: r.email,
       displayName: r.display_name ?? null,
+      role: r.role === "admin" ? "admin" : "employee",
       preferences:
         r.reminder_times === undefined || r.reminder_times === null
           ? defaults
@@ -108,6 +112,7 @@ export class Repo {
         "u.id",
         "u.email",
         "u.display_name",
+        "u.role",
         "p.reminder_times",
         "p.weekdays_only",
         "p.email_reminders",
@@ -136,8 +141,12 @@ export class Repo {
     login: { email: string; name?: string; oid?: string },
     autoProvision: boolean,
     defaultTimeZone: string,
+    adminEmails: string[] = [],
   ): Promise<UserRow | null> {
     const email = login.email.toLowerCase();
+    // ADMIN_EMAILS bootstraps the first admin: listed users are created even when
+    // auto-provisioning is off, and promoted to admin at every login.
+    const isBootstrapAdmin = adminEmails.includes(email);
     const existing = await this.db("users").where({ email }).first();
     if (existing) {
       if (!bool(existing.is_active)) return null;
@@ -147,14 +156,21 @@ export class Repo {
           last_login_at: this.db.fn.now(),
           display_name: existing.display_name ?? login.name ?? null,
           entra_oid: existing.entra_oid ?? login.oid ?? null,
+          ...(isBootstrapAdmin && existing.role !== "admin" ? { role: "admin" } : {}),
         });
     } else {
-      if (!autoProvision) return null;
+      if (!autoProvision && !isBootstrapAdmin) return null;
       const prefs = defaultPreferences(defaultTimeZone);
       await this.db.transaction(async (trx) => {
         const id = insertedId(
           await trx("users")
-            .insert({ email, display_name: login.name ?? null, entra_oid: login.oid ?? null, last_login_at: trx.fn.now() })
+            .insert({
+              email,
+              display_name: login.name ?? null,
+              entra_oid: login.oid ?? null,
+              role: isBootstrapAdmin ? "admin" : "employee",
+              last_login_at: trx.fn.now(),
+            })
             .returning("id"),
         );
         await trx("user_preferences").insert(this.prefsRow(id, prefs));
@@ -269,6 +285,7 @@ export class Repo {
   private toActivity(r: Row): Activity {
     return {
       id: Number(r.id),
+      userId: Number(r.user_id),
       workDate: isoDate(r.work_date),
       startTime: r.start_time ?? null,
       endTime: r.end_time ?? null,
@@ -309,6 +326,93 @@ export class Repo {
   async countActivities(userId: number, date: string): Promise<number> {
     const r = await this.db("activities").where({ user_id: userId, work_date: date }).count({ n: "*" }).first();
     return Number(r?.n ?? 0);
+  }
+
+
+  /** Updates one of the user's own activities. Returns false when it is not theirs. */
+  async updateActivity(
+    id: number,
+    userId: number,
+    a: NewActivity,
+    trx: Knex | Knex.Transaction = this.db,
+  ): Promise<boolean> {
+    const updated = await trx("activities")
+      .where({ id, user_id: userId })
+      .update({
+        work_date: a.workDate,
+        start_time: a.startTime ?? null,
+        end_time: a.endTime ?? null,
+        minutes: a.minutes,
+        customer_id: a.customerId ?? null,
+        project_id: a.projectId ?? null,
+        activity_type_id: a.activityTypeId ?? null,
+        location: a.location ?? null,
+        description: a.description,
+        materials: a.materials ?? null,
+        billable: a.billable,
+        trip_id: a.tripId ?? null,
+        updated_at: trx.fn.now(),
+      });
+    return updated > 0;
+  }
+
+  /** Deletes one of the user's own activities. Returns false when it is not theirs. */
+  async deleteActivity(id: number, userId: number, trx: Knex | Knex.Transaction = this.db): Promise<boolean> {
+    return (await trx("activities").where({ id, user_id: userId }).delete()) > 0;
+  }
+
+  /** Keeps the trip in sync when the organizer edits the activity saved with it. */
+  async updateTripFromActivity(
+    tripId: number,
+    trip: NewTrip,
+    trx: Knex | Knex.Transaction = this.db,
+  ): Promise<void> {
+    await trx("trips")
+      .where({ id: tripId })
+      .update({
+        trip_date: trip.tripDate,
+        destination: trip.destination,
+        customer_id: trip.customerId ?? null,
+        project_id: trip.projectId ?? null,
+        start_time: trip.startTime ?? null,
+        end_time: trip.endTime ?? null,
+        description: trip.description ?? null,
+        updated_at: trx.fn.now(),
+      });
+  }
+
+  /**
+   * Cancels a trip: the organizer's own activity stays as a normal report,
+   * while the copies created for participants who had confirmed are removed.
+   */
+  async cancelTrip(tripId: number, trx: Knex | Knex.Transaction = this.db): Promise<void> {
+    await trx("activities").where({ trip_id: tripId, source: "trip_confirmation" }).delete();
+    await trx("trip_participants").where({ trip_id: tripId }).update({ activity_id: null });
+    await trx("trips").where({ id: tripId }).update({ status: "cancelled", updated_at: trx.fn.now() });
+  }
+
+  /** Keeps participants' confirmed copies in sync when the organizer edits the report. */
+  async syncTripCopies(tripId: number, a: NewActivity, trx: Knex | Knex.Transaction = this.db): Promise<void> {
+    await trx("activities")
+      .where({ trip_id: tripId, source: "trip_confirmation" })
+      .update({
+        work_date: a.workDate,
+        start_time: a.startTime ?? null,
+        end_time: a.endTime ?? null,
+        minutes: a.minutes,
+        customer_id: a.customerId ?? null,
+        project_id: a.projectId ?? null,
+        activity_type_id: a.activityTypeId ?? null,
+        location: a.location ?? null,
+        description: a.description,
+        billable: a.billable,
+        updated_at: trx.fn.now(),
+      });
+  }
+
+  /** Unlinks a participant's copied activity before they delete it themselves. */
+  async unlinkParticipantActivity(activityId: number, trx: Knex | Knex.Transaction = this.db): Promise<void> {
+    await trx("trip_participants").where({ activity_id: activityId }).update({ activity_id: null });
   }
 
   // ------------------------------------------------------------------ trips
@@ -483,7 +587,173 @@ export class Repo {
       status: r.status,
       reason: r.reason ?? null,
       createdAt: isoTimestamp(r.created_at),
+      decidedAt: r.decided_at ? isoTimestamp(r.decided_at) : null,
+      decisionNote: r.decision_note ?? null,
     }));
+  }
+
+
+  // ------------------------------------------------------------------ back office (admin)
+
+  /** Every leave request (optionally one status), newest first, with the employee. */
+  async listAdminLeaves(status?: string): Promise<AdminLeaveRecord[]> {
+    const q = this.db("leave_requests as l")
+      .join("users as u", "u.id", "l.user_id")
+      .select("l.*", "u.email as user_email", "u.display_name as user_name")
+      .orderBy("l.start_date", "desc")
+      .orderBy("l.id", "desc")
+      .limit(500);
+    if (status && status !== "all") q.where("l.status", status);
+    const rows: Row[] = await q;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      leaveType: r.leave_type,
+      from: isoDate(r.start_date),
+      to: isoDate(r.end_date),
+      hours: r.hours ?? null,
+      days: r.days === null || r.days === undefined ? null : Number(r.days),
+      status: r.status,
+      reason: r.reason ?? null,
+      createdAt: isoTimestamp(r.created_at),
+      decidedAt: r.decided_at ? isoTimestamp(r.decided_at) : null,
+      decisionNote: r.decision_note ?? null,
+      userId: Number(r.user_id),
+      userName: r.user_name ?? r.user_email,
+      userEmail: r.user_email,
+    }));
+  }
+
+  async getLeave(id: number): Promise<AdminLeaveRecord | null> {
+    const r: Row | undefined = await this.db("leave_requests as l")
+      .join("users as u", "u.id", "l.user_id")
+      .select("l.*", "u.email as user_email", "u.display_name as user_name")
+      .where("l.id", id)
+      .first();
+    if (!r) return null;
+    return {
+      id: Number(r.id),
+      leaveType: r.leave_type,
+      from: isoDate(r.start_date),
+      to: isoDate(r.end_date),
+      hours: r.hours ?? null,
+      days: r.days === null || r.days === undefined ? null : Number(r.days),
+      status: r.status,
+      reason: r.reason ?? null,
+      createdAt: isoTimestamp(r.created_at),
+      decidedAt: r.decided_at ? isoTimestamp(r.decided_at) : null,
+      decisionNote: r.decision_note ?? null,
+      userId: Number(r.user_id),
+      userName: r.user_name ?? r.user_email,
+      userEmail: r.user_email,
+    };
+  }
+
+  /** Approves or rejects a pending request. Returns false when it was already decided. */
+  async decideLeave(id: number, adminId: number, status: "approved" | "rejected", note: string | null): Promise<boolean> {
+    const updated = await this.db("leave_requests")
+      .where({ id, status: "pending" })
+      .update({ status, decided_by: adminId, decided_at: this.db.fn.now(), decision_note: note });
+    return updated > 0;
+  }
+
+  /** Full catalog for the back office, inactive rows included. */
+  async catalogAdmin(): Promise<{ customers: Customer[]; projects: Project[]; activityTypes: ActivityType[] }> {
+    const [customers, projects, types] = await Promise.all([
+      this.db("customers").select("id", "name", "code", "is_active").orderBy("name"),
+      this.db("projects as p")
+        .leftJoin("customers as c", "c.id", "p.customer_id")
+        .select("p.id", "p.name", "p.code", "p.customer_id", "p.is_active", "c.name as customer_name")
+        .orderBy("p.name"),
+      this.db("activity_types").select("id", "name", "sort_order", "is_active").orderBy("sort_order").orderBy("name"),
+    ]);
+    return {
+      customers: customers.map((r: Row) => ({ id: Number(r.id), name: r.name, code: r.code ?? null, isActive: bool(r.is_active) })),
+      projects: projects.map((r: Row) => ({
+        id: Number(r.id),
+        name: r.name,
+        code: r.code ?? null,
+        customerId: r.customer_id === null ? null : Number(r.customer_id),
+        customerName: r.customer_name ?? null,
+        isActive: bool(r.is_active),
+      })),
+      activityTypes: types.map((r: Row) => ({
+        id: Number(r.id),
+        name: r.name,
+        sortOrder: Number(r.sort_order ?? 0),
+        isActive: bool(r.is_active),
+      })),
+    };
+  }
+
+  async saveCustomer(input: { id?: number; name: string; code?: string | null; isActive: boolean }): Promise<number> {
+    const row = { name: input.name, code: input.code ?? null, is_active: input.isActive };
+    if (input.id) {
+      await this.db("customers").where({ id: input.id }).update(row);
+      return input.id;
+    }
+    return insertedId(await this.db("customers").insert(row).returning("id"));
+  }
+
+  async saveProject(input: {
+    id?: number;
+    name: string;
+    code?: string | null;
+    customerId?: number | null;
+    isActive: boolean;
+  }): Promise<number> {
+    const row = { name: input.name, code: input.code ?? null, customer_id: input.customerId ?? null, is_active: input.isActive };
+    if (input.id) {
+      await this.db("projects").where({ id: input.id }).update(row);
+      return input.id;
+    }
+    return insertedId(await this.db("projects").insert(row).returning("id"));
+  }
+
+  async saveActivityType(input: { id?: number; name: string; sortOrder: number; isActive: boolean }): Promise<number> {
+    const row = { name: input.name, sort_order: input.sortOrder, is_active: input.isActive };
+    if (input.id) {
+      await this.db("activity_types").where({ id: input.id }).update(row);
+      return input.id;
+    }
+    return insertedId(await this.db("activity_types").insert(row).returning("id"));
+  }
+
+  /** True when another activity type already uses this name (the column is unique). */
+  async activityTypeNameTaken(name: string, excludeId?: number): Promise<boolean> {
+    const q = this.db("activity_types").whereRaw("LOWER(name) = ?", [name.toLowerCase()]);
+    if (excludeId) q.whereNot("id", excludeId);
+    return Boolean(await q.first());
+  }
+
+  async rowExists(table: "customers" | "projects" | "activity_types" | "users", id: number): Promise<boolean> {
+    return Boolean(await this.db(table).where({ id }).first());
+  }
+
+  async listAdminUsers(): Promise<AdminUser[]> {
+    const rows: Row[] = await this.db("users")
+      .select("id", "email", "display_name", "role", "is_active", "last_login_at")
+      .orderBy("display_name")
+      .orderBy("email");
+    return rows.map((r) => ({
+      id: Number(r.id),
+      email: r.email,
+      name: r.display_name ?? null,
+      role: r.role === "admin" ? "admin" : "employee",
+      isActive: bool(r.is_active),
+      lastLoginAt: r.last_login_at ? isoTimestamp(r.last_login_at) : null,
+    }));
+  }
+
+  async countActiveAdmins(): Promise<number> {
+    const r = await this.db("users").where({ role: "admin", is_active: true }).count({ n: "*" }).first();
+    return Number(r?.n ?? 0);
+  }
+
+  async updateAdminUser(id: number, input: { role: UserRole; isActive: boolean; name?: string | null }): Promise<boolean> {
+    const updated = await this.db("users")
+      .where({ id })
+      .update({ role: input.role, is_active: input.isActive, display_name: input.name ?? null });
+    return updated > 0;
   }
 
   // ------------------------------------------------------------------ web push

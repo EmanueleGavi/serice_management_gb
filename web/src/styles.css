@@ -940,3 +940,7 @@ textarea.input {
 .login-card img {
   border-radius: 16px;
 }
+
+.danger-text {
+  color: var(--bad);
+}

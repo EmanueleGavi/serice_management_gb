@@ -29,8 +29,10 @@ Portale: <https://entra.microsoft.com>, poi *Applicazioni → Registrazioni app*
 | `AZURE_API_CLIENT_ID` | ID applicazione (client) di *GB Attività API* |
 | `GRAPH_CLIENT_ID` / `GRAPH_CLIENT_SECRET` | stesso ID applicazione + segreto creato al passo 5 |
 | `MAIL_SENDER` | casella mittente, ad esempio una shared mailbox `attivita@azienda.it` |
-| `ALLOWED_EMAIL_DOMAINS` | facoltativo, ad esempio `azienda.it` |
-| `AUTO_PROVISION_USERS` | `true`: l'utente viene creato al primo accesso. `false`: possono entrare solo gli utenti già presenti nella tabella `users` |
+| `ALLOWED_EMAIL_DOMAINS` | domini email accettati, ad esempio `azienda.it`. **Obbligatorio** se `AUTO_PROVISION_USERS=true` (il backend non si avvia altrimenti) |
+| `AUTO_PROVISION_USERS` | `false` (default, consigliato): possono entrare solo gli utenti già presenti e attivi nella tabella `users`, abilitati da un amministratore. `true`: l'utente viene creato al primo accesso |
+| `ADMIN_EMAILS` | email (separate da virgola) promosse ad amministratore al login. Serve per il **primo admin**: gli utenti elencati vengono creati al primo accesso anche con `AUTO_PROVISION_USERS=false`. Dalla sezione **Admin** della web app poi si gestiscono ruoli, utenti, catalogo e approvazioni ferie |
+| `TRUST_PROXY` | `true` solo dietro un reverse proxy che imposta gli header `X-Forwarded-*` (IP reale per il rate limiting, HSTS) |
 
 ### 1.2 App "GB Attività Android" (client pubblico)
 
@@ -161,6 +163,4 @@ Distribuzione consigliata: **Intune / Managed Google Play**. Con Company Portal 
 ## Sviluppi previsti (la base è già pronta)
 
 - Notifica push immediata delle richieste di trasferta anche su **Android**, tramite FCM. Per web e iOS esiste già con Web Push: aggiungere i token FCM accanto a `push_subscriptions` e inviarli in `PushSender`.
-- Annullamento della trasferta da parte dell'organizzatore: lo stato `cancelled` è già previsto.
-- Approvazione di ferie e permessi dall'app per i responsabili: oggi lo stato si modifica nel database (`leave_requests.status`).
-- Modifica ed eliminazione dei rapportini.
+- Creazione di un nuovo utente dal back office: oggi un dipendente nuovo va inserito nella tabella `users` (oppure elencato in `ADMIN_EMAILS` se è un amministratore); da lì in poi ruolo e attivazione si gestiscono dalla sezione Admin.

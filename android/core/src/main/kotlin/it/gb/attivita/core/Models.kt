@@ -63,13 +63,17 @@ data class ActivityRequest(
 @Serializable
 data class Activity(
     val id: Long,
+    val userId: Long? = null,
     val workDate: String,
     val startTime: String? = null,
     val endTime: String? = null,
     val minutes: Int,
     val hours: String,
+    val customerId: Long? = null,
     val customerName: String? = null,
+    val projectId: Long? = null,
     val projectName: String? = null,
+    val activityTypeId: Long? = null,
     val activityTypeName: String? = null,
     val location: String? = null,
     val description: String,
@@ -79,6 +83,9 @@ data class Activity(
     val tripId: Long? = null,
     val tripStatus: String? = null,
 )
+
+@Serializable
+data class DeleteActivityResult(val ok: Boolean = true, val tripCancelled: Boolean = false)
 
 @Serializable
 data class ActivityResult(
@@ -135,6 +142,7 @@ data class LeaveRecord(
     val hours: String? = null,
     val status: String,
     val reason: String? = null,
+    val decisionNote: String? = null,
 )
 
 @Serializable
@@ -184,6 +192,8 @@ data class Profile(
     val id: Long,
     val email: String,
     val name: String? = null,
+    /** "employee" or "admin" (back office). */
+    val role: String = "employee",
     val preferences: Preferences = Preferences(),
 )
 

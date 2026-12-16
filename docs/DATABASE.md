@@ -20,7 +20,7 @@ customers ─< projects
 
 | Tabella | Contenuto |
 |---|---|
-| `users` | Dipendenti. `email` è l'email Microsoft (UPN) in minuscolo. `is_active = 0` blocca l'accesso. |
+| `users` | Dipendenti. `email` è l'email Microsoft (UPN) in minuscolo. `is_active = 0` blocca l'accesso. `role` è `employee` o `admin` (back office: approvazioni ferie, catalogo, utenti); i primi admin si dichiarano in `ADMIN_EMAILS`. |
 | `user_preferences` | Orari dei promemoria (`"12:30,17:30"`), solo feriali, email di promemoria e di conferma sì/no, promemoria push sì/no, fuso orario. |
 | `customers` | Clienti (`name`, `code`, `is_active`). |
 | `projects` | Commesse, eventualmente collegate a un cliente. |
@@ -28,7 +28,7 @@ customers ─< projects
 | `activities` | Rapportini: data, `start_time`/`end_time` (`HH:mm`), `minutes`, cliente, commessa, tipo, luogo, descrizione, materiali, fatturabile, `source` (`manual`, `voice` o `trip_confirmation`), `trip_id`. |
 | `trips` | Trasferte: organizzatore, data, destinazione, cliente/commessa, `status` (`pending`, `confirmed`, `partially_confirmed` o `cancelled`). |
 | `trip_participants` | Una riga per persona, organizzatore compreso: `role` (`organizer` o `participant`), `status` (`pending`, `confirmed` o `rejected`), `responded_at`, `note`, `activity_id` (rapportino creato alla conferma). |
-| `leave_requests` | Ferie e permessi: tipo, date, ore o giorni, `status` (`pending`, `approved` o `rejected`), motivo. |
+| `leave_requests` | Ferie e permessi: tipo, date, ore o giorni, `status` (`pending`, `approved` o `rejected`), motivo, e chi/quando ha deciso (`decided_by`, `decided_at`, `decision_note`) dalla sezione Admin. |
 | `reminder_log` | Promemoria (email e push) già inviati, per non mandarli due volte. |
 | `push_subscriptions` | Iscrizioni Web Push della PWA e dei browser: endpoint, chiavi, utente. Vengono eliminate quando il browser le revoca. |
 | `schema_migrations` | Gestita dal backend: versioni dello schema applicate. |

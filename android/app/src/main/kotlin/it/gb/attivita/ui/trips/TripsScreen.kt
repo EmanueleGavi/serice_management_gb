@@ -58,7 +58,7 @@ data class TripsUiState(
     val answering: Long? = null,
 ) {
     /** Trips where a colleague indicated me as participant and I have not answered yet. */
-    val toConfirm get() = trips.filter { it.myRole == "participant" && it.myStatus == "pending" }
+    val toConfirm get() = trips.filter { it.myRole == "participant" && it.myStatus == "pending" && it.status != "cancelled" }
     val others get() = trips - toConfirm.toSet()
 }
 
@@ -109,6 +109,21 @@ class TripsViewModel(private val container: AppContainer, private val onPendingC
         }
     }
 
+    fun cancel(trip: Trip) {
+        _state.update { it.copy(answering = trip.id) }
+        viewModelScope.launch {
+            try {
+                val updated = container.api.cancelTrip(trip.id)
+                _state.update { s -> s.copy(answering = null, trips = s.trips.map { if (it.id == updated.id) updated else it }) }
+                onPendingChanged(_state.value.toConfirm.size)
+                _messages.value = "Trasferta annullata: i colleghi sono stati avvisati"
+            } catch (e: Exception) {
+                _state.update { it.copy(answering = null) }
+                _messages.value = "Annullamento non riuscito: ${e.message}"
+            }
+        }
+    }
+
     fun messageShown() {
         _messages.value = null
     }
@@ -121,6 +136,7 @@ fun TripsScreen(container: AppContainer, showMessage: (String) -> Unit, onPendin
     val message by vm.messages.collectAsStateWithLifecycle()
     var rejecting by remember { mutableStateOf<Trip?>(null) }
     var confirming by remember { mutableStateOf<Trip?>(null) }
+    var cancelling by remember { mutableStateOf<Trip?>(null) }
 
     LaunchedEffect(message) {
         message?.let {
@@ -158,7 +174,17 @@ fun TripsScreen(container: AppContainer, showMessage: (String) -> Unit, onPendin
         if (state.others.isEmpty()) {
             item { Empty("Nessuna trasferta") }
         }
-        items(state.others, key = { "t-${it.id}" }) { trip -> TripCard(trip, highlight = false) {} }
+        items(state.others, key = { "t-${it.id}" }) { trip ->
+            TripCard(trip, highlight = false) {
+                if (trip.myRole == "organizer" && trip.status != "cancelled") {
+                    Row(modifier = Modifier.padding(top = 8.dp)) {
+                        OutlinedButton(onClick = { cancelling = trip }, enabled = state.answering == null) {
+                            Text("Annulla trasferta", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     confirming?.let { trip ->
@@ -182,6 +208,27 @@ fun TripsScreen(container: AppContainer, showMessage: (String) -> Unit, onPendin
                 }) { Text("Conferma") }
             },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Annulla") } },
+        )
+    }
+
+    cancelling?.let { trip ->
+        AlertDialog(
+            onDismissRequest = { cancelling = null },
+            title = { Text("Annulla trasferta") },
+            text = {
+                Text(
+                    "Annullare la trasferta del ${formatDate(trip.tripDate)} a ${trip.destination}? " +
+                        "I colleghi verranno avvisati e i rapportini copiati a chi aveva già confermato saranno rimossi. " +
+                        "Il tuo rapportino resta.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.cancel(trip)
+                    cancelling = null
+                }) { Text("Annulla trasferta") }
+            },
+            dismissButton = { TextButton(onClick = { cancelling = null }) { Text("Indietro") } },
         )
     }
 
