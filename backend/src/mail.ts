@@ -157,3 +157,36 @@ export function tripResponseEmail(trip: Trip, responderName: string, confirmed: 
     ),
   };
 }
+
+export function tripCancelledEmail(participantName: string, trip: Trip) {
+  return {
+    subject: `Trasferta annullata – ${trip.tripDate} – ${trip.destination}`,
+    html: layout(
+      "Trasferta annullata",
+      `<p>Ciao ${esc(participantName)}, ${esc(trip.organizer.name)} ha annullato questa trasferta.
+       Se avevi già confermato, il rapportino copiato tra i tuoi è stato rimosso.</p>
+       ${tripTable(trip)}`,
+    ),
+  };
+}
+
+export function leaveDecisionEmail(
+  name: string,
+  leave: { leaveType: string; from: string; to: string; hours?: string | null; days?: number | null },
+  approved: boolean,
+  note: string | null,
+) {
+  return {
+    subject: `${leave.leaveType} ${approved ? "approvate" : "rifiutate"} – ${leave.from} / ${leave.to}`,
+    html: layout(
+      approved ? "Richiesta approvata" : "Richiesta rifiutata",
+      `<p>Ciao ${esc(name)}, la tua richiesta è stata <b>${approved ? "approvata" : "rifiutata"}</b>.${note ? ` Nota: <i>${esc(note)}</i>` : ""}</p>${table([
+        ["Tipo", leave.leaveType],
+        ["Dal", italianDate(leave.from)],
+        ["Al", italianDate(leave.to)],
+        ["Giorni", leave.days ? String(leave.days) : null],
+        ["Ore", leave.hours],
+      ])}`,
+    ),
+  };
+}

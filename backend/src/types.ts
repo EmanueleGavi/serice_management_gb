@@ -4,6 +4,8 @@ export interface Customer {
   id: number;
   name: string;
   code?: string | null;
+  /** Only present in the admin catalog (the public catalog lists active rows only). */
+  isActive?: boolean;
 }
 
 export interface Project {
@@ -12,11 +14,14 @@ export interface Project {
   code?: string | null;
   customerId?: number | null;
   customerName?: string | null;
+  isActive?: boolean;
 }
 
 export interface ActivityType {
   id: number;
   name: string;
+  sortOrder?: number;
+  isActive?: boolean;
 }
 
 export interface Colleague {
@@ -57,6 +62,7 @@ export interface Trip {
 
 export interface Activity {
   id: number;
+  userId: number;
   workDate: string;
   startTime?: string | null;
   endTime?: string | null;
@@ -88,6 +94,27 @@ export interface LeaveRecord {
   status: string;
   reason?: string | null;
   createdAt: string;
+  decidedAt?: string | null;
+  decisionNote?: string | null;
+}
+
+/** Leave request as seen by an admin deciding on it. */
+export interface AdminLeaveRecord extends LeaveRecord {
+  userId: number;
+  userName: string;
+  userEmail: string;
+}
+
+export type UserRole = "employee" | "admin";
+
+/** User row as seen in the admin back office (inactive users included). */
+export interface AdminUser {
+  id: number;
+  email: string;
+  name: string | null;
+  role: UserRole;
+  isActive: boolean;
+  lastLoginAt: string | null;
 }
 
 export interface Preferences {
@@ -104,6 +131,7 @@ export interface UserRow {
   id: number;
   email: string;
   displayName: string | null;
+  role: UserRole;
   preferences: Preferences;
 }
 

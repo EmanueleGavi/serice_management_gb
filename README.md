@@ -22,8 +22,9 @@ Funzioni comuni:
 | **Accesso** | Login unico con l'account Microsoft aziendale (MSAL). Con Microsoft Authenticator o Company Portal sul telefono, l'accesso è automatico. Al primo accesso l'utente viene creato nel database; l'opzione si può disattivare per ammettere solo utenti già censiti. |
 | **Rapportino manuale** | Data, ora di inizio e di fine (oppure solo la durata), cliente, commessa, tipo di attività, luogo, descrizione dell'intervento, materiali utilizzati, fatturabile sì/no. |
 | **Rapportino vocale** | Si preme *Detta* e si descrive l'intervento, ad esempio: *"Stamattina dalle 8:30 alle 12 da Acme, manutenzione impianto antincendio, sostituito sensore fumo, ero con Luigi Verdi"*. Il riconoscimento vocale di Android produce il testo. Il backend lo invia a **Ollama**, che restituisce i campi del rapportino. Il backend controlla ogni campo sul database: clienti, commesse e colleghi inesistenti vengono scartati. L'utente controlla e salva. Se Ollama non è configurato o non risponde, l'app usa un riconoscitore di base che funziona sul telefono. |
-| **Trasferte** | Nel rapportino si attiva *Trasferta con colleghi*, si indica la destinazione e si scelgono i colleghi. Ognuno riceve un'email e trova la richiesta nella sezione **Trasferte**, segnalata da un badge. Il collega conferma ("Ho partecipato"), e in quel caso il rapportino viene copiato anche tra i suoi, oppure rifiuta indicando un motivo. L'organizzatore riceve un'email per ogni risposta. Stato della trasferta: *in attesa*, poi *confermata* oppure *parzialmente confermata*. |
-| **Riepilogo** | *Rapportini*: storico degli ultimi 7, 30 o 90 giorni, con totali per giorno e stato della trasferta. *Ferie e permessi*: richieste inviate e loro stato. Le nuove richieste si fanno dall'app; l'approvazione avviene nel back office. |
+| **Trasferte** | Nel rapportino si attiva *Trasferta con colleghi*, si indica la destinazione e si scelgono i colleghi. Ognuno riceve un'email e trova la richiesta nella sezione **Trasferte**, segnalata da un badge. Il collega conferma ("Ho partecipato"), e in quel caso il rapportino viene copiato anche tra i suoi, oppure rifiuta indicando un motivo. L'organizzatore riceve un'email per ogni risposta e può **annullare** la trasferta: i colleghi vengono avvisati e i rapportini copiati rimossi. Stato della trasferta: *in attesa*, poi *confermata*, *parzialmente confermata* oppure *annullata*. |
+| **Riepilogo** | *Rapportini*: storico degli ultimi 7, 30 o 90 giorni, con totali per giorno e stato della trasferta; ogni rapportino si può **modificare o eliminare** (eliminare quello dell'organizzatore annulla la trasferta collegata). *Ferie e permessi*: richieste inviate, loro stato e nota di approvazione/rifiuto. |
+| **Back office** | Solo per gli **amministratori** (`users.role = 'admin'`, primi admin da `ADMIN_EMAILS`): sezione **Admin** nella web app per approvare/rifiutare ferie e permessi, gestire clienti, commesse e tipi di attività (con disattivazione invece di cancellazione) e attivare/disattivare utenti e ruoli. |
 | **Notifiche push** | Promemoria agli orari scelti dall'utente (predefiniti 12:30 e 17:30, solo nei giorni feriali). Android: notifiche locali. PWA iOS e browser: **Web Push** inviato dal server, che notifica anche le richieste e le risposte sulle trasferte. |
 | **Web / desktop** | Barra laterale, modulo su più colonne con i rapportini del giorno a fianco, tabella del riepilogo con filtro per date ed **esportazione CSV** per Excel, ricerca rapida da tastiera di clienti e commesse. |
 | **Email aziendale** | Inviate via Microsoft Graph: conferma di ogni rapportino salvato, promemoria se in quel giorno non ci sono rapportini, inviti e risposte per le trasferte. |
@@ -75,7 +76,8 @@ docker-compose.yml   ambiente di sviluppo locale: MySQL, Ollama, API e web app
 ## Avvio rapido (sviluppo)
 
 ```bash
-cp backend/.env.example backend/.env    # compila almeno AZURE_TENANT_ID e AZURE_API_CLIENT_ID
+cp backend/.env.example backend/.env    # compila almeno AZURE_TENANT_ID, AZURE_API_CLIENT_ID e ADMIN_EMAILS
+export MYSQL_PASSWORD=... MYSQL_ROOT_PASSWORD=...   # password locali, non versionate
 docker compose up -d                    # MySQL + Ollama + API + web app su http://localhost:8080
 docker compose exec ollama ollama pull llama3.1:8b
 ```
@@ -97,7 +99,7 @@ cd android && ./gradlew :app:assembleDebug
 ## Test
 
 ```bash
-cd backend && npm test               # API, trasferte, Ollama (simulato), promemoria: su SQLite in memoria
+cd backend && npm test               # API, trasferte, back office, hardening, Ollama (simulato), promemoria: su SQLite in memoria
 cd web && npm test                   # logica del modulo rapportino, utilità date/ore
 cd android && ./gradlew :core:test   # parser vocale di riserva, pianificazione notifiche
 ```

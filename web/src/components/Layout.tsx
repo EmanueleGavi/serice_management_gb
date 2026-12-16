@@ -15,6 +15,7 @@ export function Layout() {
   const { api, user } = useSession();
   const location = useLocation();
   const [pending, setPending] = useState(0);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [hideInstall, setHideInstall] = useState(() => {
     try {
       return localStorage.getItem("hideInstallHint") === "1";
@@ -22,6 +23,14 @@ export function Layout() {
       return false;
     }
   });
+
+  // The back office entry only shows for admins (the backend enforces it anyway).
+  useEffect(() => {
+    api
+      .profile()
+      .then((p) => setIsAdmin(p.role === "admin"))
+      .catch(() => undefined);
+  }, [api]);
 
   // Badge with the trips waiting for my confirmation, refreshed on every navigation.
   useEffect(() => {
@@ -31,6 +40,9 @@ export function Layout() {
       .catch(() => undefined);
   }, [api, location.pathname]);
 
+  const nav = isAdmin
+    ? [...NAV.slice(0, 3), { to: "/admin", label: "Admin", icon: "admin" as IconName, end: false }, NAV[3]]
+    : NAV;
   const showInstall = isIos() && !isStandalone() && !hideInstall;
 
   return (
@@ -41,7 +53,7 @@ export function Layout() {
           <span>GB Attività</span>
         </div>
         <nav>
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} className="nav-item">
               <span className="nav-icon">
                 <Icon name={n.icon} />
@@ -84,7 +96,7 @@ export function Layout() {
       </main>
 
       <nav className="tabbar">
-        {NAV.map((n) => (
+        {nav.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className="tab">
             <span className="nav-icon">
               <Icon name={n.icon} />

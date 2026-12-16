@@ -11,6 +11,7 @@ export function TripsPage() {
   const toast = useToast();
   const [trips, setTrips] = useState<Trip[] | null>(null);
   const [confirming, setConfirming] = useState<Trip | null>(null);
+  const [cancelling, setCancelling] = useState<Trip | null>(null);
   const [rejecting, setRejecting] = useState<Trip | null>(null);
   const [createActivity, setCreateActivity] = useState(true);
   const [note, setNote] = useState("");
@@ -40,9 +41,23 @@ export function TripsPage() {
     }
   };
 
+  const cancel = async (trip: Trip) => {
+    setBusy(true);
+    try {
+      const updated = await api.cancelTrip(trip.id);
+      setTrips((t) => t?.map((x) => (x.id === updated.id ? updated : x)) ?? null);
+      toast("Trasferta annullata: i colleghi sono stati avvisati");
+      setCancelling(null);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!trips) return <div className="page"><div className="progress" /></div>;
 
-  const toConfirm = trips.filter((t) => t.myRole === "participant" && t.myStatus === "pending");
+  const toConfirm = trips.filter((t) => t.myRole === "participant" && t.myStatus === "pending" && t.status !== "cancelled");
   const others = trips.filter((t) => !toConfirm.includes(t));
 
   return (
@@ -75,7 +90,15 @@ export function TripsPage() {
       {others.length === 0 && <p className="muted">Nessuna trasferta.</p>}
       <div className="cards">
         {others.map((t) => (
-          <TripCard key={t.id} trip={t} />
+          <TripCard key={t.id} trip={t}>
+            {t.myRole === "organizer" && t.status !== "cancelled" && (
+              <div className="row gap">
+                <button className="btn outline small danger-text" onClick={() => setCancelling(t)}>
+                  Annulla trasferta
+                </button>
+              </div>
+            )}
+          </TripCard>
         ))}
       </div>
 
@@ -102,6 +125,31 @@ export function TripsPage() {
             <input type="checkbox" checked={createActivity} onChange={(e) => setCreateActivity(e.target.checked)} />
             <span>Aggiungi il rapportino anche tra i miei</span>
           </label>
+        </Modal>
+      )}
+
+      {cancelling && (
+        <Modal
+          title="Annulla trasferta"
+          onClose={() => setCancelling(null)}
+          footer={
+            <>
+              <button className="btn text" onClick={() => setCancelling(null)}>
+                Indietro
+              </button>
+              <button className="btn danger" disabled={busy} onClick={() => cancel(cancelling)}>
+                Annulla trasferta
+              </button>
+            </>
+          }
+        >
+          <p>
+            Annullare la trasferta del <b>{formatLong(cancelling.tripDate)}</b> a <b>{cancelling.destination}</b>?
+          </p>
+          <p className="muted">
+            I colleghi verranno avvisati e i rapportini copiati a chi aveva già confermato saranno rimossi. Il tuo
+            rapportino resta.
+          </p>
         </Modal>
       )}
 

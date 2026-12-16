@@ -1,6 +1,9 @@
 import type {
   Activity,
   ActivityRequest,
+  AdminCatalog,
+  AdminLeaveRecord,
+  AdminUser,
   Catalog,
   Colleague,
   LeaveRecord,
@@ -55,15 +58,39 @@ export function createApi(getToken: TokenProvider, baseUrl = "") {
     draftReport: (transcript: string) => request<ReportDraft>("POST", "/api/reports/draft", { transcript }),
     createActivity: (a: ActivityRequest) =>
       request<{ activity: Activity; emailSent: boolean; tripId: number | null }>("POST", "/api/activities", a),
+    updateActivity: (id: number, a: ActivityRequest) =>
+      request<{ activity: Activity; tripId: number | null }>("PUT", `/api/activities/${id}`, a),
+    deleteActivity: (id: number) => request<{ ok: true; tripCancelled: boolean }>("DELETE", `/api/activities/${id}`),
     activities: (from: string, to: string) => request<Activity[]>("GET", "/api/activities", undefined, { from, to }),
     trips: (pendingOnly = false) =>
       request<Trip[]>("GET", "/api/trips", undefined, { scope: pendingOnly ? "pending" : "all" }),
     respondToTrip: (id: number, response: "confirm" | "reject", note: string | null, createActivity: boolean) =>
       request<Trip>("POST", `/api/trips/${id}/respond`, { response, note, createActivity }),
+    cancelTrip: (id: number) => request<Trip>("POST", `/api/trips/${id}/cancel`),
     leaves: (from: string, to: string) => request<LeaveRecord[]>("GET", "/api/leaves", undefined, { from, to }),
     createLeave: (l: LeaveRequest) => request<{ id: number }>("POST", "/api/leaves", l),
     subscribePush: (sub: PushSubscriptionJSON) => request<{ ok: true }>("POST", "/api/push/subscriptions", sub),
     unsubscribePush: (endpoint: string) => request<{ ok: true }>("DELETE", "/api/push/subscriptions", { endpoint }),
+    // Back office (admin only; the backend answers 403 to employees)
+    adminLeaves: (status: string) => request<AdminLeaveRecord[]>("GET", "/api/admin/leaves", undefined, { status }),
+    decideLeave: (id: number, decision: "approve" | "reject", note: string | null) =>
+      request<AdminLeaveRecord>("POST", `/api/admin/leaves/${id}/decision`, { decision, note }),
+    adminCatalog: () => request<AdminCatalog>("GET", "/api/admin/catalog"),
+    saveCustomer: (id: number | null, body: { name: string; code: string | null; isActive: boolean }) =>
+      request<{ id: number }>(id ? "PUT" : "POST", id ? `/api/admin/customers/${id}` : "/api/admin/customers", body),
+    saveProject: (
+      id: number | null,
+      body: { name: string; code: string | null; customerId: number | null; isActive: boolean },
+    ) => request<{ id: number }>(id ? "PUT" : "POST", id ? `/api/admin/projects/${id}` : "/api/admin/projects", body),
+    saveActivityType: (id: number | null, body: { name: string; sortOrder: number; isActive: boolean }) =>
+      request<{ id: number }>(
+        id ? "PUT" : "POST",
+        id ? `/api/admin/activity-types/${id}` : "/api/admin/activity-types",
+        body,
+      ),
+    adminUsers: () => request<AdminUser[]>("GET", "/api/admin/users"),
+    saveAdminUser: (id: number, body: { role: "employee" | "admin"; isActive: boolean; name: string | null }) =>
+      request<{ id: number }>("PUT", `/api/admin/users/${id}`, body),
   };
 }
 

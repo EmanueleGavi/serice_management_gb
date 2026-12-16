@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Activity, LeaveRecord } from "../api/types";
+import type { Activity, Catalog, LeaveRecord } from "../api/types";
 import { useSession } from "../auth/AuthContext";
 import { Icon } from "../components/Icon";
 import { Modal } from "../components/Modal";
@@ -58,15 +58,47 @@ function Activities() {
   const [from, setFrom] = useState(() => addDays(isoDate(), -29));
   const [to, setTo] = useState(() => isoDate());
   const [list, setList] = useState<Activity[] | null>(null);
+  const [editing, setEditing] = useState<Activity | null>(null);
+  const [deleting, setDeleting] = useState<Activity | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     if (!from || !to || from > to) return;
-    setList(null);
     api.activities(from, to).then(setList, (e: Error) => {
       setList([]);
       toast(e.message, "error");
     });
   }, [api, from, to, toast]);
+  useEffect(() => {
+    setList(null);
+    load();
+  }, [load]);
+
+  const remove = async () => {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      const res = await api.deleteActivity(deleting.id);
+      toast(res.tripCancelled ? "Rapportino eliminato e trasferta annullata" : "Rapportino eliminato");
+      setDeleting(null);
+      load();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const actions = (a: Activity) => (
+    <span className="row gap-s">
+      <button className="btn text small" onClick={() => setEditing(a)}>
+        Modifica
+      </button>
+      <button className="btn text small danger-text" onClick={() => setDeleting(a)}>
+        Elimina
+      </button>
+    </span>
+  );
 
   const byDay = useMemo(() => {
     const m = new Map<string, Activity[]>();
@@ -151,6 +183,7 @@ function Activities() {
                   <td className="tags">
                     {a.tripId && <StatusPill status={a.tripStatus} label="Trasferta" />}
                     {!a.billable && <Pill>Non fatt.</Pill>}
+                    {actions(a)}
                   </td>
                 </tr>
               ))}
@@ -182,6 +215,7 @@ function Activities() {
                       {a.source === "voice" && <Pill tone="accent">Vocale</Pill>}
                       {!a.billable && <Pill>Non fatturabile</Pill>}
                     </div>
+                    {actions(a)}
                   </article>
                 ))}
               </section>
@@ -189,7 +223,186 @@ function Activities() {
           </div>
         </>
       )}
+      {editing && (
+        <EditActivityDialog
+          activity={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            toast("Rapportino aggiornato");
+            load();
+          }}
+        />
+      )}
+      {deleting && (
+        <Modal
+          title="Elimina rapportino"
+          onClose={() => setDeleting(null)}
+          footer={
+            <>
+              <button className="btn text" onClick={() => setDeleting(null)}>
+                Annulla
+              </button>
+              <button className="btn danger" disabled={busy} onClick={remove}>
+                Elimina
+              </button>
+            </>
+          }
+        >
+          <p>
+            Eliminare il rapportino del <b>{formatShort(deleting.workDate)}</b> ({deleting.hours} ore)?
+          </p>
+          {deleting.tripId && (
+            <p className="muted">
+              È legato a una trasferta: se l'hai organizzata tu, la trasferta verrà annullata e i colleghi avvisati.
+            </p>
+          )}
+        </Modal>
+      )}
     </>
+  );
+}
+
+function EditActivityDialog({
+  activity,
+  onClose,
+  onSaved,
+}: {
+  activity: Activity;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { api } = useSession();
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [form, setForm] = useState({
+    workDate: activity.workDate,
+    startTime: activity.startTime ?? "",
+    endTime: activity.endTime ?? "",
+    duration: activity.startTime && activity.endTime ? "" : formatMinutes(activity.minutes),
+    customerId: activity.customerId ?? null,
+    projectId: activity.projectId ?? null,
+    activityTypeId: activity.activityTypeId ?? null,
+    location: activity.location ?? "",
+    description: activity.description,
+    materials: activity.materials ?? "",
+    billable: activity.billable,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.catalog().then(setCatalog, () => setCatalog(null));
+  }, [api]);
+
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+
+  const submit = async () => {
+    const minutes = form.startTime && form.endTime ? null : parseDuration(form.duration);
+    if (!form.workDate || !form.description.trim()) return setError("Data e descrizione sono obbligatorie");
+    if (!form.startTime !== !form.endTime) return setError("Indica sia l'ora di inizio sia quella di fine, oppure la durata");
+    if (minutes === null && !(form.startTime && form.endTime)) return setError("Durata non valida (es. 2:30)");
+    setSaving(true);
+    try {
+      await api.updateActivity(activity.id, {
+        workDate: form.workDate,
+        startTime: form.startTime || null,
+        endTime: form.endTime || null,
+        minutes,
+        customerId: form.customerId,
+        projectId: form.projectId,
+        activityTypeId: form.activityTypeId,
+        location: form.location.trim() || null,
+        description: form.description.trim(),
+        materials: form.materials.trim() || null,
+        billable: form.billable,
+        source: activity.source === "voice" ? "voice" : "manual",
+      });
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const select = (
+    id: string,
+    label: string,
+    value: number | null,
+    options: { id: number; name: string }[],
+    onChange: (v: number | null) => void,
+  ) => (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} className="input" value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+        <option value="">—</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
+  return (
+    <Modal
+      title="Modifica rapportino"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn text" onClick={onClose}>
+            Annulla
+          </button>
+          <button className="btn primary" disabled={saving} onClick={submit}>
+            Salva
+          </button>
+        </>
+      }
+    >
+      <div className="grid-2">
+        <div className="field">
+          <label htmlFor="e-date">Data</label>
+          <input id="e-date" className="input" type="date" value={form.workDate} onChange={(e) => set({ workDate: e.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor="e-duration">Durata (se senza orari, es. 2:30)</label>
+          <input id="e-duration" className="input" value={form.duration} onChange={(e) => set({ duration: e.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor="e-start">Inizio</label>
+          <input id="e-start" className="input" type="time" value={form.startTime} onChange={(e) => set({ startTime: e.target.value })} />
+        </div>
+        <div className="field">
+          <label htmlFor="e-end">Fine</label>
+          <input id="e-end" className="input" type="time" value={form.endTime} onChange={(e) => set({ endTime: e.target.value })} />
+        </div>
+      </div>
+      <div className="grid-2">
+        {select("e-customer", "Cliente", form.customerId, catalog?.customers ?? [], (v) => set({ customerId: v }))}
+        {select("e-project", "Commessa", form.projectId, catalog?.projects ?? [], (v) => set({ projectId: v }))}
+        {select("e-type", "Tipo attività", form.activityTypeId, catalog?.activityTypes ?? [], (v) => set({ activityTypeId: v }))}
+        <div className="field">
+          <label htmlFor="e-location">Luogo</label>
+          <input id="e-location" className="input" value={form.location} onChange={(e) => set({ location: e.target.value })} />
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="e-desc">Descrizione</label>
+        <textarea id="e-desc" className="input" rows={3} value={form.description} onChange={(e) => set({ description: e.target.value })} />
+      </div>
+      <div className="field">
+        <label htmlFor="e-materials">Materiali</label>
+        <input id="e-materials" className="input" value={form.materials} onChange={(e) => set({ materials: e.target.value })} />
+      </div>
+      <label className="switch">
+        <input type="checkbox" checked={form.billable} onChange={(e) => set({ billable: e.target.checked })} />
+        <span>Fatturabile</span>
+      </label>
+      {activity.tripId && (
+        <p className="muted small">Rapportino legato a una trasferta: data, orari e cliente/commessa aggiornano anche la trasferta.</p>
+      )}
+      {error && <p className="error-text">{error}</p>}
+    </Modal>
   );
 }
 
@@ -235,6 +448,7 @@ function Leaves() {
                 {l.hours ? ` · ${l.hours} ore` : l.days ? ` · ${l.days} ${l.days === 1 ? "giorno" : "giorni"}` : ""}
               </p>
               {l.reason && <small className="muted">{l.reason}</small>}
+              {l.decisionNote && <small className="block muted">Nota: {l.decisionNote}</small>}
             </article>
           ))}
         </div>

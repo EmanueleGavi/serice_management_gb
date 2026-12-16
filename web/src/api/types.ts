@@ -4,6 +4,7 @@ export interface Customer {
   id: number;
   name: string;
   code?: string | null;
+  isActive?: boolean;
 }
 
 export interface Project {
@@ -12,11 +13,20 @@ export interface Project {
   code?: string | null;
   customerId?: number | null;
   customerName?: string | null;
+  isActive?: boolean;
 }
 
 export interface ActivityType {
   id: number;
   name: string;
+  sortOrder?: number;
+  isActive?: boolean;
+}
+
+export interface AdminCatalog {
+  customers: Customer[];
+  projects: Project[];
+  activityTypes: ActivityType[];
 }
 
 export interface Catalog {
@@ -106,6 +116,22 @@ export interface LeaveRecord {
   days?: number | null;
   status: string;
   reason?: string | null;
+  decisionNote?: string | null;
+}
+
+export interface AdminLeaveRecord extends LeaveRecord {
+  userId: number;
+  userName: string;
+  userEmail: string;
+}
+
+export interface AdminUser {
+  id: number;
+  email: string;
+  name: string | null;
+  role: "employee" | "admin";
+  isActive: boolean;
+  lastLoginAt: string | null;
 }
 
 export interface LeaveRequest {
@@ -147,6 +173,7 @@ export interface Profile {
   id: number;
   email: string;
   name: string | null;
+  role: "employee" | "admin";
   preferences: Preferences;
 }
 

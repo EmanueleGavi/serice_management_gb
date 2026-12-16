@@ -14,7 +14,8 @@ captures/
 node_modules/
 dist/
 .env
-data/
+/data/
+backend/data/
 
 .DS_Store
 web/dist-shots/

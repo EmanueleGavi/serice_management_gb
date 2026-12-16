@@ -6,6 +6,7 @@ import { SessionContext, type Session } from "./auth/AuthContext";
 import type { AuthService, AuthUser } from "./auth/types";
 import { Layout } from "./components/Layout";
 import { ToastProvider } from "./components/Toast";
+import { AdminPage } from "./pages/AdminPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ReportPage } from "./pages/ReportPage";
@@ -104,6 +105,7 @@ export function App() {
               <Route path="trasferte" element={<TripsPage />} />
               <Route path="riepilogo" element={<HistoryPage />} />
               <Route path="impostazioni" element={<SettingsPage />} />
+              <Route path="admin" element={<AdminPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

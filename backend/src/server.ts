@@ -1,6 +1,6 @@
 import { createApp } from "./app.js";
 import { entraAuth } from "./auth.js";
-import { loadConfig, mailEnabled } from "./config.js";
+import { loadConfig, mailEnabled, parseList } from "./config.js";
 import { createDb, migrate } from "./db/connection.js";
 import { Repo } from "./db/repo.js";
 import { ConsoleMailer, GraphMailer } from "./mail.js";
@@ -28,7 +28,7 @@ const llm = cfg.OLLAMA_BASE_URL ? new OllamaClient(cfg.OLLAMA_BASE_URL, cfg.OLLA
 const auth = entraAuth({
   tenantId: cfg.AZURE_TENANT_ID,
   apiClientId: cfg.AZURE_API_CLIENT_ID,
-  allowedDomains: cfg.ALLOWED_EMAIL_DOMAINS.split(",").map((d) => d.trim().toLowerCase()).filter(Boolean),
+  allowedDomains: parseList(cfg.ALLOWED_EMAIL_DOMAINS),
 });
 
 createApp({
@@ -37,6 +37,8 @@ createApp({
   mailer,
   llm,
   autoProvisionUsers: cfg.AUTO_PROVISION_USERS,
+  adminEmails: parseList(cfg.ADMIN_EMAILS),
+  trustProxy: cfg.TRUST_PROXY,
   defaultTimeZone: cfg.DEFAULT_TIME_ZONE,
   push,
   web: {

@@ -11,8 +11,16 @@ const schema = z.object({
   AZURE_TENANT_ID: z.string().min(1),
   AZURE_API_CLIENT_ID: z.string().min(1),
   ALLOWED_EMAIL_DOMAINS: z.string().default(""),
-  /** Create the user on first Microsoft login; when false users must be pre-loaded in the users table. */
-  AUTO_PROVISION_USERS: bool.default(true),
+  /**
+   * Create the user on first Microsoft login; when false users must be pre-loaded in the
+   * users table (or listed in ADMIN_EMAILS). Off by default: a new employee is enabled
+   * deliberately, not by simply signing in. Turning it on requires ALLOWED_EMAIL_DOMAINS.
+   */
+  AUTO_PROVISION_USERS: bool.default(false),
+  /** Comma separated emails promoted to admin at login (bootstraps the first admin). */
+  ADMIN_EMAILS: z.string().default(""),
+  /** Set true only behind a reverse proxy that sets X-Forwarded-* (enables HSTS detection). */
+  TRUST_PROXY: bool.default(false),
 
   // Email via Microsoft Graph ---------------------------------------------------
   GRAPH_CLIENT_ID: z.string().default(""),
@@ -52,6 +60,19 @@ const schema = z.object({
   VAPID_SUBJECT: z.string().default("mailto:it@example.com"),
 
   DEFAULT_TIME_ZONE: z.string().default("Europe/Rome"),
+}).superRefine((cfg, ctx) => {
+  if (cfg.AUTO_PROVISION_USERS && !cfg.ALLOWED_EMAIL_DOMAINS.trim()) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["ALLOWED_EMAIL_DOMAINS"],
+      message: "required when AUTO_PROVISION_USERS=true (otherwise anyone in the tenant could sign in)",
+    });
+  }
+  for (const email of cfg.ADMIN_EMAILS.split(",").map((e) => e.trim()).filter(Boolean)) {
+    if (!/^[^@\s]+@[^@\s]+$/.test(email)) {
+      ctx.addIssue({ code: "custom", path: ["ADMIN_EMAILS"], message: `invalid email: ${email}` });
+    }
+  }
 });
 
 export type Config = z.infer<typeof schema>;
@@ -64,6 +85,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   return parsed.data;
 }
+
+/** Splits a comma separated env list (domains, admin emails) into trimmed lowercase values. */
+export const parseList = (v: string) => v.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 export function mailEnabled(cfg: Config): boolean {
   return Boolean(cfg.GRAPH_CLIENT_ID && cfg.GRAPH_CLIENT_SECRET && cfg.MAIL_SENDER);

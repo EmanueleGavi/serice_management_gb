@@ -37,4 +37,11 @@ CREATE INDEX [ix_push_subscriptions_user] ON [push_subscriptions] ([user_id])
 GO
 ALTER TABLE [user_preferences] ADD [push_reminders] bit not null CONSTRAINT [user_preferences_push_reminders_default] DEFAULT '1'
 GO
+-- migration 003_backoffice
+GO
+ALTER TABLE [users] ADD [role] nvarchar(20) not null CONSTRAINT [users_role_default] DEFAULT 'employee'
+GO
+ALTER TABLE [leave_requests] ADD [decided_by] int, [decided_at] datetime2, [decision_note] nvarchar(500);
+ALTER TABLE [leave_requests] ADD CONSTRAINT [leave_requests_decided_by_foreign] FOREIGN KEY ([decided_by]) REFERENCES [users] ([id])
+GO
 

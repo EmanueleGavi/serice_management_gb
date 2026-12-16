@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -44,6 +45,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.gb.attivita.AppContainer
 import it.gb.attivita.core.Activity
+import it.gb.attivita.core.ActivityRequest
+import it.gb.attivita.core.Catalog
 import it.gb.attivita.core.Durations
 import it.gb.attivita.core.LeaveRecord
 import it.gb.attivita.core.LeaveRequest
@@ -65,6 +68,8 @@ data class HistoryUiState(
     val leaves: List<LeaveRecord> = emptyList(),
     val error: String? = null,
     val savingLeave: Boolean = false,
+    val catalog: Catalog = Catalog(),
+    val savingActivity: Boolean = false,
 )
 
 class HistoryViewModel(private val container: AppContainer) : ViewModel() {
@@ -120,6 +125,47 @@ class HistoryViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun loadCatalog() {
+        viewModelScope.launch {
+            runCatching { container.api.catalog() }.onSuccess { catalog ->
+                _state.update { it.copy(catalog = catalog) }
+            }
+        }
+    }
+
+    fun updateActivity(activity: Activity, request: ActivityRequest, onDone: () -> Unit) {
+        _state.update { it.copy(savingActivity = true) }
+        viewModelScope.launch {
+            try {
+                container.api.updateActivity(activity.id, request)
+                _messages.value = "Rapportino aggiornato"
+                onDone()
+                refresh()
+            } catch (e: Exception) {
+                _messages.value = "Modifica non riuscita: ${e.message}"
+            } finally {
+                _state.update { it.copy(savingActivity = false) }
+            }
+        }
+    }
+
+    fun deleteActivity(activity: Activity, onDone: () -> Unit) {
+        _state.update { it.copy(savingActivity = true) }
+        viewModelScope.launch {
+            try {
+                val result = container.api.deleteActivity(activity.id)
+                _messages.value =
+                    if (result.tripCancelled) "Rapportino eliminato e trasferta annullata" else "Rapportino eliminato"
+                onDone()
+                refresh()
+            } catch (e: Exception) {
+                _messages.value = "Eliminazione non riuscita: ${e.message}"
+            } finally {
+                _state.update { it.copy(savingActivity = false) }
+            }
+        }
+    }
+
     fun messageShown() {
         _messages.value = null
     }
@@ -137,6 +183,8 @@ fun HistoryScreen(container: AppContainer, showMessage: (String) -> Unit) {
     val message by vm.messages.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var newLeave by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Activity?>(null) }
+    var deleting by remember { mutableStateOf<Activity?>(null) }
 
     LaunchedEffect(state.error) { state.error?.let { showMessage("Errore di caricamento: $it") } }
     LaunchedEffect(message) {
@@ -174,10 +222,50 @@ fun HistoryScreen(container: AppContainer, showMessage: (String) -> Unit) {
         if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else if (tab == 0) {
-            ActivityList(state.activities)
+            ActivityList(
+                state.activities,
+                onEdit = {
+                    editing = it
+                    vm.loadCatalog()
+                },
+                onDelete = { deleting = it },
+            )
         } else {
             LeaveList(state.leaves)
         }
+    }
+
+    editing?.let { activity ->
+        EditActivityDialog(
+            activity = activity,
+            catalog = state.catalog,
+            saving = state.savingActivity,
+            onSubmit = { vm.updateActivity(activity, it) { editing = null } },
+            onDismiss = { editing = null },
+        )
+    }
+
+    deleting?.let { activity ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Elimina rapportino") },
+            text = {
+                Text(
+                    "Eliminare il rapportino del ${formatDate(activity.workDate)} (${activity.hours} ore)?" +
+                        if (activity.tripId != null) {
+                            "\nÈ legato a una trasferta: se l'hai organizzata tu, la trasferta verrà annullata e i colleghi avvisati."
+                        } else {
+                            ""
+                        },
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !state.savingActivity, onClick = { vm.deleteActivity(activity) { deleting = null } }) {
+                    Text("Elimina")
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Annulla") } },
+        )
     }
 
     if (newLeave) {
@@ -190,7 +278,7 @@ fun HistoryScreen(container: AppContainer, showMessage: (String) -> Unit) {
 }
 
 @Composable
-private fun ActivityList(activities: List<Activity>) {
+private fun ActivityList(activities: List<Activity>, onEdit: (Activity) -> Unit, onDelete: (Activity) -> Unit) {
     if (activities.isEmpty()) {
         Empty("Nessun rapportino nel periodo")
         return
@@ -215,13 +303,13 @@ private fun ActivityList(activities: List<Activity>) {
                     Text(Durations.format(entries.sumOf { it.minutes }), style = MaterialTheme.typography.titleMedium)
                 }
             }
-            items(entries, key = { "a-${it.id}" }) { ActivityCard(it) }
+            items(entries, key = { "a-${it.id}" }) { ActivityCard(it, onEdit, onDelete) }
         }
     }
 }
 
 @Composable
-private fun ActivityCard(a: Activity) {
+private fun ActivityCard(a: Activity, onEdit: (Activity) -> Unit, onDelete: (Activity) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -249,6 +337,12 @@ private fun ActivityCard(a: Activity) {
                 if (a.source == "trip_confirmation") StatusPill("Da conferma trasferta", MaterialTheme.colorScheme.primary)
                 StatusPill(if (a.billable) "Fatturabile" else "Non fatturabile", MaterialTheme.colorScheme.outline)
             }
+            Row {
+                TextButton(onClick = { onEdit(a) }) { Text("Modifica") }
+                TextButton(onClick = { onDelete(a) }) {
+                    Text("Elimina", color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }
@@ -273,6 +367,9 @@ private fun LeaveList(leaves: List<LeaveRecord>) {
                         ?: leave.days?.let { d -> if (d == 1.0) "1 giorno" else "${d.toString().removeSuffix(".0")} giorni" }
                     Text(listOfNotNull(period, amount).joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                     leave.reason?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    leave.decisionNote?.takeIf { it.isNotBlank() }?.let {
+                        Text("Nota: $it", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

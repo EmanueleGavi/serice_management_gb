@@ -37,4 +37,8 @@ alter table `push_subscriptions` add constraint `push_subscriptions_user_id_fore
 alter table `push_subscriptions` add unique `push_subscriptions_endpoint_hash_unique`(`endpoint_hash`);
 alter table `push_subscriptions` add index `ix_push_subscriptions_user`(`user_id`);
 alter table `user_preferences` add `push_reminders` boolean not null default '1';
+-- migration 003_backoffice;
+alter table `users` add `role` varchar(20) not null default 'employee';
+alter table `leave_requests` add `decided_by` int unsigned, add `decided_at` datetime, add `decision_note` varchar(500);
+alter table `leave_requests` add constraint `leave_requests_decided_by_foreign` foreign key (`decided_by`) references `users` (`id`);
 

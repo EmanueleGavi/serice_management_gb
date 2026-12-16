@@ -185,6 +185,26 @@ const migrations: Migration[] = [
       await knex.schema.dropTableIfExists("push_subscriptions");
     },
   },
+  {
+    name: "003_backoffice",
+    async up(knex) {
+      // Back office: admins approve leave requests and manage the catalog and users.
+      await knex.schema.alterTable("users", (t) => {
+        t.string("role", 20).notNullable().defaultTo("employee");
+      });
+      await knex.schema.alterTable("leave_requests", (t) => {
+        t.integer("decided_by").unsigned().references("id").inTable("users");
+        t.datetime("decided_at");
+        t.string("decision_note", 500);
+      });
+    },
+    async down(knex) {
+      await knex.schema.alterTable("leave_requests", (t) => t.dropColumn("decision_note"));
+      await knex.schema.alterTable("leave_requests", (t) => t.dropColumn("decided_at"));
+      await knex.schema.alterTable("leave_requests", (t) => t.dropColumn("decided_by"));
+      await knex.schema.alterTable("users", (t) => t.dropColumn("role"));
+    },
+  },
 ];
 
 export const migrationSource: Knex.MigrationSource<Migration> = {

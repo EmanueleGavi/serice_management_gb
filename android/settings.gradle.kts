@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "GbAttivita"
 include(":app", ":core")
+
