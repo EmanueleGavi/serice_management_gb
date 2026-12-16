@@ -1,3 +1,4 @@
+import java.net.URLEncoder
 import java.util.Properties
 
 plugins {
@@ -75,7 +76,7 @@ abstract class GenerateMsalConfigTask : DefaultTask() {
 
     @TaskAction
     fun generate() {
-        val redirect = "msauth://it.gb.attivita/" + java.net.URLEncoder.encode(signatureHash.get(), "UTF-8")
+        val redirect = "msauth://it.gb.attivita/" + URLEncoder.encode(signatureHash.get(), "UTF-8")
         val json = """
             {
               "client_id": "${clientId.get()}",

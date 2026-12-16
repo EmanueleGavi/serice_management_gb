@@ -19,14 +19,3 @@ dependencyResolutionManagement {
 rootProject.name = "GbAttivita"
 include(":app", ":core")
 
-// Temporary CI diagnostics: surface the build failure as an annotation.
-gradle.buildFinished {
-    failure?.let { f ->
-        var cause: Throwable? = f
-        while (cause != null) {
-            val msg = (cause.message ?: cause.toString()).replace("%", "%25").replace("\n", " | ")
-            println("::error::BUILD FAILURE: $msg")
-            cause = cause.cause
-        }
-    }
-}
